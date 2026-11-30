@@ -8,15 +8,21 @@ include $(MakeInc_def)
 
 OBJS = kextsymboltool.o
 
-CFLAGS = -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION) -g -O0 -I$(SOURCE) -I.
+# Host program: it reads and writes Mach-O but runs where the build runs.
+# HOST_TOOL_* (makedefs/MakeInc.cmd) keep the Darwin SDK flags on Darwin and
+# add SETUP/portable, which supplies the Mach-O declarations, elsewhere.
+CFLAGS = $(HOST_TOOL_CFLAGS) -g -O0 -I$(SOURCE) -I. $(HOST_TOOL_INCLUDES)
 
 WARNFLAGS = -Wall
 
-LDFLAGS = -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION) -lstdc++
+LDFLAGS = $(HOST_TOOL_LDFLAGS)
+
+# libstdc++ provides __cxa_demangle; GNU ld needs it after the objects.
+LIBS = -lstdc++
 
 kextsymboltool: $(OBJS)
 	@$(LOG_HOST_LD) "$@"
-	$(_v)$(HOST_CC) $(LDFLAGS) -o $@ $^
+	$(_v)$(HOST_CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 	@$(LOG_HOST_CODESIGN) "$@"
 	$(_v)env CODESIGN_ALLOCATE=$(HOST_CODESIGN_ALLOCATE) $(HOST_CODESIGN) -s - $@
 

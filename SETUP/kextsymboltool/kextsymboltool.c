@@ -20,6 +20,7 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+#if defined(__APPLE__)
 #include <libc.h>
 #include <errno.h>
 #include <ctype.h>
@@ -38,6 +39,10 @@
 
 #include <uuid/uuid.h>
 #include <stdbool.h>
+#else
+/* Non-Darwin hosts: Mach-O definitions and libc.h equivalents (SETUP/portable). */
+#include "portable_host.h"
+#endif
 
 #pragma mark Typedefs, Enums, Constants
 /*********************************************************************

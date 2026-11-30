@@ -20,6 +20,7 @@
  *
  * @APPLE_LICENSE_HEADER_END@
  */
+#if defined(__APPLE__)
 #include <libc.h>
 #include <errno.h>
 
@@ -30,6 +31,10 @@
 #include <mach-o/swap.h>
 
 #include <stdbool.h>
+#else
+/* Non-Darwin hosts: Mach-O definitions and libc.h equivalents (SETUP/portable). */
+#include "portable_host.h"
+#endif
 
 /*********************************************************************
 *********************************************************************/

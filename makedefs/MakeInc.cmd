@@ -99,16 +99,20 @@ LOG_DSYMUTIL = $(call _LOG_HOST_LINK,DSYMUTIL)
 LOG_SUPPORTED_KPI = $(call _LOG_HOST_LINK,SUPPORTED_KPI)
 
 
+# XCRUN may be overridden through the environment or the make command line so
+# that portable, non-Darwin builds can supply their own SDK/tool discovery
+# (see BUILDING.md).  The default keeps Apple's behaviour unchanged.
+XCRUN ?= /usr/bin/xcrun
+
 ifeq ($(VERBOSE),YES)
 	_v =
 	_vstdout =
 	_vstderr =
-	XCRUN = /usr/bin/xcrun -verbose
+	XCRUN += -verbose
 else
 	_v = @
 	_vstdout = > /dev/null
 	_vstderr = 2> /dev/null
-	XCRUN = /usr/bin/xcrun
 endif
 
 VERBOSE_GENERATED_MAKE_FRAGMENTS = NO
@@ -348,7 +352,7 @@ GREP = /usr/bin/grep
 # $(CC), which controls the target compiler
 #
 ifeq ($(origin HOST_OS_VERSION),undefined)
-	export HOST_OS_VERSION	:= $(shell sw_vers -productVersion)
+	export HOST_OS_VERSION	:= $(shell sw_vers -productVersion 2> /dev/null)
 endif
 ifeq ($(origin HOST_CC),undefined)
 	export HOST_CC		:= $(shell $(XCRUN) -sdk $(HOST_SDKROOT) -find clang)
@@ -367,6 +371,23 @@ ifeq ($(origin HOST_CODESIGN),undefined)
 endif
 ifeq ($(origin HOST_CODESIGN_ALLOCATE),undefined)
 	export HOST_CODESIGN_ALLOCATE	:= $(shell $(XCRUN) -sdk $(HOST_SDKROOT) -find codesign_allocate)
+endif
+
+#
+# Flags for building the SETUP host tools.  These programs run on the build
+# host, so on Darwin they are built against the host SDK as before.  On other
+# hosts they are ordinary native programs: a Darwin sysroot cannot be used
+# there (its headers conflict with the host C library), and the Mach-O
+# declarations the two Mach-O tools need come from SETUP/portable instead.
+#
+ifeq ($(shell uname -s),Darwin)
+HOST_TOOL_CFLAGS	= -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION)
+HOST_TOOL_LDFLAGS	= -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION)
+HOST_TOOL_INCLUDES	=
+else
+HOST_TOOL_CFLAGS	=
+HOST_TOOL_LDFLAGS	=
+HOST_TOOL_INCLUDES	= -I$(SRCROOT)/SETUP/portable
 endif
 
 #

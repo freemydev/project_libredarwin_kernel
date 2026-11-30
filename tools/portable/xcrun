@@ -1,0 +1,135 @@
+#!/bin/sh
+#
+# xcrun - minimal xcrun-compatible discovery shim for portable XNU builds.
+#
+# XNU's makedefs/MakeInc.cmd resolves the SDK, the platform and every build
+# tool through `xcrun`.  Outside Darwin that binary does not exist.  This shim
+# implements only the subset of xcrun's interface that the XNU makefiles use,
+# answering from explicit configuration:
+#
+#   XNU_SHIM_SDKROOT        path returned for the configured SDK name/path
+#   XNU_SHIM_SDK_NAME       SDK name that maps to XNU_SHIM_SDKROOT (default macosx)
+#   XNU_SHIM_SDKVERSION     value returned by -show-sdk-version
+#   XNU_SHIM_PLATFORM       platform name, e.g. MacOSX (default MacOSX)
+#   XNU_SHIM_PLATFORMPATH   platform directory (default: <sdk>/../../Platforms)
+#   XNU_SHIM_TOOL_DIR       directory searched before $PATH by -find
+#
+# It never fabricates a tool: a tool that cannot be found produces no output
+# and a nonzero exit status, exactly like xcrun.  build.sh supplies every
+# variable and tool that the build needs, so this shim is only a safety net
+# for code paths that still call xcrun (e.g. `make analyze`).
+#
+# This file is intentionally POSIX sh.
+
+progname=$(basename "$0")
+sdk_name=""
+op=""
+want=""
+
+err() { printf '%s: %s\n' "$progname" "$*" >&2; }
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        -sdk|--sdk)
+            shift
+            [ $# -gt 0 ] || { err "option -sdk requires an argument"; exit 64; }
+            sdk_name=$1
+            ;;
+        --sdk=*)
+            sdk_name=${1#*=}
+            ;;
+        -verbose|--verbose)
+            ;;
+        -find|--find)
+            shift
+            [ $# -gt 0 ] || { err "option -find requires an argument"; exit 64; }
+            op=find
+            want=$1
+            ;;
+        --find=*)
+            op=find
+            want=${1#*=}
+            ;;
+        -show-sdk-path|--show-sdk-path)
+            op=show-sdk-path
+            ;;
+        -show-sdk-version|--show-sdk-version)
+            op=show-sdk-version
+            ;;
+        -show-sdk-platform-path|--show-sdk-platform-path)
+            op=show-sdk-platform-path
+            ;;
+        -show-sdk-name|--show-sdk-name)
+            op=show-sdk-name
+            ;;
+        *)
+            err "unsupported xcrun invocation: $1"
+            exit 64
+            ;;
+    esac
+    shift
+done
+
+shim_sdk=${XNU_SHIM_SDKROOT:-}
+shim_sdk_name=${XNU_SHIM_SDK_NAME:-macosx}
+shim_platform=${XNU_SHIM_PLATFORM:-MacOSX}
+
+# Resolve the SDK the caller asked for.  A path is used verbatim; otherwise only
+# the configured SDK name (and the generic "macosx") map to the shim's SDK.
+sdk_path=""
+if [ -n "$sdk_name" ]; then
+    case $sdk_name in
+        /*) sdk_path=$sdk_name ;;
+        *)
+            if [ -n "$shim_sdk" ] && [ "$sdk_name" = "$shim_sdk_name" ]; then
+                sdk_path=$shim_sdk
+            elif [ -n "$shim_sdk" ] && { [ "$sdk_name" = "macosx" ] || [ "$sdk_name" = "macosx.internal" ]; }; then
+                sdk_path=$shim_sdk
+            fi
+            ;;
+    esac
+else
+    sdk_path=$shim_sdk
+fi
+
+case $op in
+    show-sdk-path)
+        [ -n "$sdk_path" ] || exit 1
+        printf '%s\n' "$sdk_path"
+        ;;
+    show-sdk-version)
+        [ -n "${XNU_SHIM_SDKVERSION:-}" ] || exit 1
+        printf '%s\n' "$XNU_SHIM_SDKVERSION"
+        ;;
+    show-sdk-name)
+        printf '%s\n' "$shim_sdk_name"
+        ;;
+    show-sdk-platform-path)
+        if [ -n "${XNU_SHIM_PLATFORMPATH:-}" ]; then
+            printf '%s\n' "$XNU_SHIM_PLATFORMPATH"
+        elif [ -n "$sdk_path" ]; then
+            # <platform>/Developer/SDKs/<sdk> -> <platform>
+            printf '%s\n' "$sdk_path/../../.."
+        else
+            exit 1
+        fi
+        ;;
+    find)
+        [ -n "$want" ] || exit 64
+        if [ -n "${XNU_SHIM_TOOL_DIR:-}" ] && [ -x "$XNU_SHIM_TOOL_DIR/$want" ]; then
+            printf '%s\n' "$XNU_SHIM_TOOL_DIR/$want"
+            exit 0
+        fi
+        found=$(command -v "$want" 2>/dev/null) || found=""
+        if [ -n "$found" ]; then
+            printf '%s\n' "$found"
+            exit 0
+        fi
+        err "unable to find utility \"$want\""
+        exit 1
+        ;;
+    *)
+        err "no operation requested"
+        exit 64
+        ;;
+esac

@@ -6,13 +6,19 @@ export MakeInc_dir=${SRCROOT}/makedefs/MakeInc.dir
 include $(MakeInc_cmd)
 include $(MakeInc_def)
 
+# setmode()/getmode() live in Darwin's libc; elsewhere they come from
+# SETUP/portable/portable_mode.c (see the portability note in that file).
+ifeq ($(shell uname -s),Darwin)
 OBJS = installfile.o
+else
+OBJS = installfile.o portable_mode.o
+endif
 
-CFLAGS = -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION) -g -O0 -I$(SOURCE) -I.
+CFLAGS = $(HOST_TOOL_CFLAGS) -g -O0 -I$(SOURCE) -I. $(HOST_TOOL_INCLUDES)
 
 WARNFLAGS = -Wall
 
-LDFLAGS = -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION)
+LDFLAGS = $(HOST_TOOL_LDFLAGS)
 
 installfile: $(OBJS)
 	@$(LOG_HOST_LD) "$@"
@@ -21,6 +27,10 @@ installfile: $(OBJS)
 	$(_v)env CODESIGN_ALLOCATE=$(HOST_CODESIGN_ALLOCATE) $(HOST_CODESIGN) -s - $@
 
 %.o: %.c
+	@$(LOG_HOST_CC) "$@"
+	$(_v)$(HOST_CC) $(WARNFLAGS) $(CFLAGS) -c -o $@ $<
+
+portable_mode.o: $(SRCROOT)/SETUP/portable/portable_mode.c
 	@$(LOG_HOST_CC) "$@"
 	$(_v)$(HOST_CC) $(WARNFLAGS) $(CFLAGS) -c -o $@ $<
 
