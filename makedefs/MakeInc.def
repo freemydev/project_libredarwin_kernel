@@ -201,6 +201,8 @@ WARNFLAGS_STD := \
 # When a new clang has new warnings disable them here until the kernel is fixed.
 WARNFLAGS_STD := $(WARNFLAGS_STD) \
 	-Wno-unknown-warning-option \
+	-Wno-reserved-identifier \
+	-Wno-unsafe-buffer-usage \
 	-Wno-anon-enum-enum-conversion \
 	-Wno-error=enum-enum-conversion \
 	-Wno-error=c99-designator \

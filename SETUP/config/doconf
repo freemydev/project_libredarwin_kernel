@@ -1,5 +1,12 @@
-#!/bin/csh -f
+#!/usr/bin/env -S csh -f
 set path = ($path .)
+# Honour the unifdef that the build resolved (makedefs exports UNIFDEF); fall
+# back to a PATH lookup for the Xcode build, which provides no such variable.
+if ( $?UNIFDEF ) then
+    set unifdef_cmd = ("$UNIFDEF")
+else
+    set unifdef_cmd = (unifdef)
+endif
 ######################################################################
 # HISTORY
 #  1-Dec-87  Michael Young (mwyoung) at Carnegie-Mellon University
@@ -203,7 +210,7 @@ foreach SYS ($argv)
     cat $MASTER $MASTER_CPU - \
         $MASTER $MASTER_CPU \
     | \
-    unifdef -t -DPLATFORM_${PLATFORM} -DCPU_$cpu -DSOC_CONFIG_${SOC_CONFIG} -DSYS_${SYS} $DEF_AVP $DEF_SEED $DEF_EXCLAVES $DEF_SPTM $DEF_BUILD $DEF_TAG - \
+    $unifdef_cmd -t -DPLATFORM_${PLATFORM} -DCPU_$cpu -DSOC_CONFIG_${SOC_CONFIG} -DSYS_${SYS} $DEF_AVP $DEF_SEED $DEF_EXCLAVES $DEF_SPTM $DEF_BUILD $DEF_TAG - \
     | \
     sed -n \
 	-e "/^+/{" \

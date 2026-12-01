@@ -69,6 +69,20 @@
 #include <kern/counter.h>
 #endif /* XNU_KERNEL_PRIVATE */
 
+/*
+ * The XNU type signature builtins are specific to Apple's clang. Compilers that
+ * lack them (e.g. a stock LLVM targeting Darwin) cannot compute a compile-time
+ * type signature for a kalloc site. Fall back to the same encoding the kernel
+ * already uses for allocations that carry no signature (data-only or VM-sized
+ * types): an empty signature and a summary whose granule bits are all set, so
+ * that no site is classified as data-only or pointer-array.
+ */
+#if !__has_builtin(__builtin_xnu_type_signature)
+#define __builtin_xnu_type_signature(type)      ""
+#define __builtin_xnu_type_summary(type)        (~0U)
+#define __builtin_xnu_types_compatible(type, other_type) 1
+#endif /* !__has_builtin(__builtin_xnu_type_signature) */
+
 __BEGIN_DECLS __ASSUME_PTR_ABI_SINGLE_BEGIN
 
 /*!

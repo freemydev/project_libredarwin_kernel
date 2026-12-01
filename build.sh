@@ -736,10 +736,10 @@ source_xnu_version() {
         xnu-*) v=${desc#xnu-} ;;
     esac
     if [ -z "$v" ]; then
-        subject=$(git -C "$SRCROOT_DEFAULT" log -1 --format=%s 2>/dev/null) || subject=""
-        case $subject in
-            xnu-*) v=${subject#xnu-} ;;
-        esac
+        # Import commits are titled "xnu-<version>", but HEAD is usually a local
+        # commit on top of them, so scan history for the newest such subject.
+        v=$(git -C "$SRCROOT_DEFAULT" log --format=%s 2>/dev/null \
+            | sed -n 's/^xnu-\([0-9][0-9.]*\)$/\1/p' | head -n 1) || v=""
     fi
     [ -n "$v" ] || v="0.0.0"
     printf '%s\n' "$v"
