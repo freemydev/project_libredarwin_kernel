@@ -211,3 +211,38 @@ install: target 'version.h': No such file or directory
 | Compilation | **Partial**: all six `SETUP/` host tools build and run natively; kernel sources were not reached |
 | Linking | Not reached |
 | Final artifact | **Not produced** |
+
+## 11. Current state (toolchain rebuilt from scratch, Linux x86_64)
+
+The dependency provisioning now lives in `tools/portable/bootstrap-deps.sh`
+(see BUILDING.md §4).  A full run from an empty prefix produces the osxcross
+cctools/ld64 build, the ravynOS SDK installed as `MacOSX10.15.sdk`, the
+`xnutc` wrapper toolchain and a `env.sh`; `./build.sh doctor` then reports
+`READY` and a smoke test links a Mach-O x86_64 executable.
+
+With that toolchain the kernel build now walks `SETUP/`, `bsd/` (including
+DTrace) and the `libkern` C++ layer.  Errors fixed on the way were all of one
+of two kinds — warnings a newer clang promotes to errors (suppressed in the
+"new clang warnings" block of `makedefs/MakeInc.def`, or fixed at the cast in
+`systrace.c`/`monotonic.c`), and intrinsics Apple's clang has that a
+non-Apple clang 17 does not (`__builtin_xnu_type_*` in `osfmk/kern/kalloc.h`,
+`__builtin_clzg`/`__builtin_ctzg` in `osfmk/kern/bits.h`).
+
+Two blockers remain, both external to the build adapter:
+
+1. **`iig` is a stub.**  The toolchain's `iig` is `iig-linux`, whose generated
+   headers are a verbatim copy of the `.iig` source and whose `.iig.cpp`
+   output is just `/* implementation generation is intentionally minimal in
+   iig-linux */`.  Apple's `iig` instead resolves the `NATIVE`/`KERNEL`
+   annotations and emits the generated class bodies (compare the SDK's
+   `Kernel.framework/Headers/DriverKit/OSAction.h`).  The copied text cannot
+   compile: `-DKERNEL` (XNU's own define) makes `class NATIVE KERNEL OSAction`
+   read as `class 1 OSAction`.  Every `iokit` C++ file is affected.
+2. **`<TrustCache/API.h>` is unavailable.**  `osfmk/vm/pmap_cs.h` and
+   `bsd/kern/kern_trustcache.c` include it, and it exists neither in this tree
+   nor in the ravynOS SDK: it belongs to Apple's unpublished `libtrustcache`.
+   `PMAP_CS` cannot be built without it.
+
+Neither is a defect in XNU or in the adapter; both are missing pieces of the
+public toolchain/SDK and need a decision (a real `iig` port, or an agreed
+substitute header) before the kernel can link.

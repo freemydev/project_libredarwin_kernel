@@ -352,7 +352,7 @@ mt_sysctl SYSCTL_HANDLER_ARGS
 	uint64_t start[MT_CORE_NFIXED] = { 0 }, end[MT_CORE_NFIXED] = { 0 };
 	uint64_t counts[2] = { 0 };
 
-	switch ((enum mt_sysctl)arg1) {
+	switch ((enum mt_sysctl)(uintptr_t)arg1) {
 	case MT_SUPPORTED:
 		return sysctl_io_number(req, (int)mt_core_supported, sizeof(int), NULL, NULL);
 	case MT_PMIS:

@@ -157,6 +157,40 @@ export XNU_HOST_CC=/path/to/native/clang
   `--toolchain` at the `.xctoolchain` directory: the adapter looks in `bin`,
   `usr/bin` and a sibling `libexec` (where `migcom` lives).
 
+#### Bootstrapping it all on Linux
+
+`tools/portable/bootstrap-deps.sh` provisions everything described above on a
+Debian/Ubuntu host without root, into one prefix (default
+`${TMPDIR:-/tmp}/xnu-portable-deps`):
+
+```sh
+tools/portable/bootstrap-deps.sh --prefix /tmp/xnu-deps --jobs 2
+. /tmp/xnu-deps/env.sh
+./build.sh build --arch X86_64 --config DEVELOPMENT --out-dir build-osxcross
+```
+
+It downloads the ravynOS SDK and Linux toolchain, extracts the host tools it
+needs (`bison`, `flex`, `m4`, `tcsh`, `patch`, and the libxml2/libssl/zlib/icu
+and lzma/bz2 development files) out of the distribution's packages with
+`apt-get download` + `dpkg-deb -x`, installs `cmake` into a private
+virtualenv, builds osxcross (cctools + ld64, stable flavour) and installs the
+ravynOS SDK into it as `MacOSX10.15.sdk`.
+
+Two details there are load-bearing, not cosmetic:
+
+* the SDK is installed under a macOS SDK name because clang takes the sysroot
+  platform from the directory name — pointed at `ravynOS.sdk` it infers
+  platform `ravynOS` and fails with `-Werror,-Wincompatible-sysroot`;
+* `<prefix>/xnutc/bin` is a wrapper directory, not a toolchain: `clang`
+  forwards to osxcross with `-B` pointing there so the Darwin `ld` and
+  `libtool` are found, and `mig` exports the `MIGCOM` that `build.sh`
+  requires.  That directory, not the ravynOS `.xctoolchain`, is what
+  `--toolchain`/`XNU_TOOLCHAIN` should name for a kernel build.
+
+Stages are stamped and resumable (`--phase NAME`, `--force`), so an
+interrupted run continues where it stopped.  The prefix is build output: keep
+it out of the repository.
+
 The adapter detects:
 
 | Value | Source |

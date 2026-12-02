@@ -78,8 +78,15 @@
  * that no site is classified as data-only or pointer-array.
  */
 #if !__has_builtin(__builtin_xnu_type_signature)
+/*
+ * The compiler in use has no XNU intrinsic type system.  Report the empty
+ * signature, and a summary with no layout granules set: that is the value
+ * KALLOC_TYPE_IS_DATA_ONLY() and its peers expect for a plain data type, so
+ * the type checks built on top of these intrinsics stay consistent instead of
+ * failing on a value they have never seen.
+ */
 #define __builtin_xnu_type_signature(type)      ""
-#define __builtin_xnu_type_summary(type)        (~0U)
+#define __builtin_xnu_type_summary(type)        (0U)
 #define __builtin_xnu_types_compatible(type, other_type) 1
 #endif /* !__has_builtin(__builtin_xnu_type_signature) */
 

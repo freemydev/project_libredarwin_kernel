@@ -98,6 +98,17 @@ bit_rol64(uint64_t bitmap, uint n)
  * So the bit at index `i` would be found by `1 & (bitmap >> i)`.
  */
 
+/*
+ * __builtin_clzg/__builtin_ctzg (count leading/trailing zeros, returning a
+ * caller-supplied value for an all-zero input) are newer additions to clang.
+ * Build them from the long-standing 64-bit forms when the compiler in use
+ * does not provide them, so the helpers below behave identically.
+ */
+#if !__has_builtin(__builtin_clzg)
+#define __builtin_clzg(x, zero) ((x) ? __builtin_clzll(x) : (zero))
+#define __builtin_ctzg(x, zero) ((x) ? __builtin_ctzll(x) : (zero))
+#endif
+
 /* Returns the most significant '1' bit, or -1 if all zeros */
 inline static int
 bit_first(uint64_t bitmap)

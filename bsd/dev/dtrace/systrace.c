@@ -346,7 +346,7 @@ dtrace_systrace_syscall_return(unsigned short code, int rval, int *rv)
 
 #define SYSTRACE_SHIFT                  16
 #define SYSTRACE_ISENTRY(x)             ((int)(x) >> SYSTRACE_SHIFT)
-#define SYSTRACE_SYSNUM(x)              ((int)(x) & ((1 << SYSTRACE_SHIFT) - 1))
+#define SYSTRACE_SYSNUM(x)              ((int)(uintptr_t)(x) & ((1 << SYSTRACE_SHIFT) - 1))
 #define SYSTRACE_ENTRY(id)              ((1 << SYSTRACE_SHIFT) | (id))
 #define SYSTRACE_RETURN(id)             (id)
 

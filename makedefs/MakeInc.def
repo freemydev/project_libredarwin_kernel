@@ -203,6 +203,7 @@ WARNFLAGS_STD := $(WARNFLAGS_STD) \
 	-Wno-unknown-warning-option \
 	-Wno-reserved-identifier \
 	-Wno-unsafe-buffer-usage \
+	-Wno-unused-but-set-variable \
 	-Wno-anon-enum-enum-conversion \
 	-Wno-error=enum-enum-conversion \
 	-Wno-error=c99-designator \
