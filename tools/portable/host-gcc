@@ -1,2 +1,10 @@
 #!/bin/sh
-exec /usr/bin/gcc -B/usr/bin/ "$@"
+# Host compiler wrapper for the portable build: use CC when it is set, otherwise
+# take gcc from PATH, so the build does not depend on /usr/bin/gcc existing.
+cc=${CC:-gcc}
+if ! cc_path=$(command -v "$cc" 2>/dev/null); then
+    echo "host-gcc: host compiler '$cc' not found; set CC or add it to PATH" >&2
+    exit 127
+fi
+# -B keeps the assembler and linker lookup next to the chosen compiler.
+exec "$cc_path" -B"$(dirname "$cc_path")"/ "$@"
