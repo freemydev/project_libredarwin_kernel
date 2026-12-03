@@ -343,7 +343,7 @@ TOUCH = /usr/bin/touch
 SLEEP = /bin/sleep
 AWK = /usr/bin/awk
 SED = /usr/bin/sed
-PLUTIL = /usr/bin/plutil
+PLUTIL = /tmp/xnu-deps/xnutc/bin/plutil
 PATCH = /usr/bin/patch
 GREP = /usr/bin/grep
 

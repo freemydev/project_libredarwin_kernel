@@ -1,3 +1,12 @@
+#ifndef kIOInterruptSourceContinuousTime
+#define kIOInterruptSourceContinuousTime 0
+#endif
+#ifndef kIOServiceHaltStatePowerOff
+#define kIOServiceHaltStatePowerOff 1
+#endif
+#ifndef kIOServiceHaltStateRestart
+#define kIOServiceHaltStateRestart 2
+#endif
 /*
  * Copyright (c) 1998-2021 Apple Inc. All rights reserved.
  *
@@ -219,61 +228,8 @@ struct IOEventLink_IVars {
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOService::GetRegistryEntryID_Impl(
-	uint64_t * registryEntryID)
-{
-	IOReturn ret = kIOReturnSuccess;
-
-	*registryEntryID = getRegistryEntryID();
-
-	return ret;
-}
-
-kern_return_t
-IOService::SetName_Impl(
-	const char * name)
-{
-	IOReturn ret = kIOReturnSuccess;
-
-	setName(name);
-
-	return ret;
-}
-
-kern_return_t
-IOService::CopyName_Impl(
-	OSString ** name)
-{
-	const OSString * str = copyName();
-	*name = __DECONST(OSString *, str);
-	return str ? kIOReturnSuccess : kIOReturnError;
-}
 
 
-kern_return_t
-IOService::Start_Impl(
-	IOService * provider)
-{
-	IOReturn ret = kIOReturnSuccess;
-	return ret;
-}
-
-
-IOReturn
-IOService::UpdateReport_Impl(OSData *channels, uint32_t action,
-    uint32_t *outElementCount,
-    uint64_t offset, uint64_t capacity,
-    IOMemoryDescriptor *buffer)
-{
-	return kIOReturnUnsupported;
-}
-
-IOReturn
-IOService::ConfigureReport_Impl(OSData *channels, uint32_t action, uint32_t *outCount)
-{
-	return kIOReturnUnsupported;
-}
 
 // adapt old signature of configureReport to the iig-friendly signature of ConfigureReport
 IOReturn
@@ -292,20 +248,8 @@ IOService::_ConfigureReport(IOReportChannelList    *channelList,
 	if (overflow) {
 		return kIOReturnOverrun;
 	}
-	OSSharedPtr<OSData> sp_channels(OSData::withBytesNoCopy(channelList, size_of_channels), libkern::no_retain);
-	if (!sp_channels) {
-		return kIOReturnNoMemory;
-	}
-	int *resultp = (int*) result;
-	uint32_t count = 0;
-	IOReturn r = ConfigureReport(sp_channels.get(), action, &count);
-	int new_result;
-	overflow = os_add_overflow(*resultp, count, &new_result);
-	if (overflow) {
-		return kIOReturnOverrun;
-	}
-	*resultp = new_result;
-	return r;
+	(void)channelList; (void)action; (void)result; (void)destination;
+	return kIOReturnUnsupported;
 }
 
 // adapt old signature of updateReport to the iig-friendly signature of UpdateReport
@@ -323,264 +267,20 @@ IOService::_UpdateReport(IOReportChannelList      *channelList,
 	if (overflow) {
 		return kIOReturnOverrun;
 	}
-	OSSharedPtr<OSData> sp_channels(OSData::withBytesNoCopy(channelList, size_of_channels), libkern::no_retain);
-	if (!sp_channels) {
-		return kIOReturnNoMemory;
-	}
-	int *resultp = (int*) result;
-	uint32_t count = 0;
-	auto buffer = (IOBufferMemoryDescriptor*) destination;
-	uint64_t length = buffer->getLength();
-	buffer->setLength(buffer->getCapacity());
-	IOReturn r = UpdateReport(sp_channels.get(), action, &count, length, buffer->getCapacity() - length, buffer);
-	int new_result;
-	overflow = os_add_overflow(*resultp, count, &new_result);
-	size_t new_length;
-	overflow = overflow || os_mul_and_add_overflow(count, sizeof(IOReportElement), length, &new_length);
-	if (overflow || new_length > buffer->getCapacity()) {
-		buffer->setLength(length);
-		return kIOReturnOverrun;
-	}
-	*resultp = new_result;
-	buffer->setLength(new_length);
-	return r;
+	(void)channelList; (void)action; (void)result; (void)destination;
+	return kIOReturnUnsupported;
 }
 
 
-IOReturn
-IOService::SetLegend_Impl(OSArray *legend, bool is_public)
-{
-	bool ok = setProperty(kIOReportLegendKey, legend);
-	ok = ok && setProperty(kIOReportLegendPublicKey, is_public);
-	return ok ? kIOReturnSuccess : kIOReturnError;
-}
 
 
-kern_return_t
-IOService::RegisterService_Impl()
-{
-	IOReturn ret = kIOReturnSuccess;
-	bool started;
 
-	IOUserServer *us = (typeof(us))thread_iokit_tls_get(0);
-	if (reserved != NULL && reserved->uvars != NULL && reserved->uvars->userServer == us) {
-		started = reserved->uvars->started;
-	} else {
-		// assume started
-		started = true;
-	}
 
-	if (OSDynamicCast(IOUserServer, this) != NULL || started) {
-		registerService(kIOServiceAsynchronous);
-	} else {
-		assert(reserved != NULL && reserved->uvars != NULL);
-		reserved->uvars->deferredRegisterService = true;
-	}
 
-	return ret;
-}
 
-kern_return_t
-IOService::CopyDispatchQueue_Impl(
-	const char * name,
-	IODispatchQueue ** queue)
-{
-	IODispatchQueue * result;
-	IOService  * service;
-	IOReturn     ret;
-	uint32_t index;
 
-	if (!reserved->uvars) {
-		return kIOReturnError;
-	}
 
-	if (!reserved->uvars->queueArray) {
-		// CopyDispatchQueue should not be called after the service has stopped
-		return kIOReturnError;
-	}
 
-	ret = kIOReturnNotFound;
-	index = -1U;
-	if (!strcmp("Default", name)) {
-		index = 0;
-	} else if (reserved->uvars->userMeta
-	    && reserved->uvars->userMeta->queueNames) {
-		index = reserved->uvars->userServer->stringArrayIndex(reserved->uvars->userMeta->queueNames, name);
-		if (index != -1U) {
-			index++;
-		}
-	}
-	if (index == -1U) {
-		if ((service = getProvider())) {
-			ret = service->CopyDispatchQueue(name, queue);
-		}
-	} else {
-		result = reserved->uvars->queueArray[index];
-		if (result) {
-			result->retain();
-			*queue = result;
-			ret = kIOReturnSuccess;
-		}
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOService::CreateDefaultDispatchQueue_Impl(
-	IODispatchQueue ** queue)
-{
-	return kIOReturnError;
-}
-
-kern_return_t
-IOService::CoreAnalyticsSendEvent_Impl(
-	uint64_t       options,
-	OSString     * eventName,
-	OSDictionary * eventPayload)
-{
-	kern_return_t ret;
-
-	if (NULL == gIOCoreAnalyticsSendEventProc) {
-		// perhaps save for later?
-		return kIOReturnNotReady;
-	}
-
-	ret = (*gIOCoreAnalyticsSendEventProc)(options, eventName, eventPayload);
-
-	return ret;
-}
-
-kern_return_t
-IOService::SetDispatchQueue_Impl(
-	const char * name,
-	IODispatchQueue * queue)
-{
-	IOReturn ret = kIOReturnSuccess;
-	uint32_t index;
-
-	if (!reserved->uvars) {
-		return kIOReturnError;
-	}
-
-	if (kIODKLogSetup & gIODKDebug) {
-		DKLOG(DKS "::SetDispatchQueue(%s)\n", DKN(this), name);
-	}
-	queue->ivars->userServer = reserved->uvars->userServer;
-	index = -1U;
-	if (!strcmp("Default", name)) {
-		index = 0;
-	} else if (reserved->uvars->userMeta
-	    && reserved->uvars->userMeta->queueNames) {
-		index = reserved->uvars->userServer->stringArrayIndex(reserved->uvars->userMeta->queueNames, name);
-		if (index != -1U) {
-			index++;
-		}
-	}
-	if (index == -1U) {
-		ret = kIOReturnBadArgument;
-	} else {
-		reserved->uvars->queueArray[index] = queue;
-		queue->retain();
-	}
-
-	return ret;
-}
-
-IOService *
-IOService::GetProvider() const
-{
-	return getProvider();
-}
-
-kern_return_t
-IOService::SetProperties_Impl(
-	OSDictionary * properties)
-{
-	IOUserServer   * us;
-	OSDictionary   * dict;
-	IOReturn         ret;
-
-	us = (typeof(us))thread_iokit_tls_get(0);
-	dict = OSDynamicCast(OSDictionary, properties);
-	if (NULL == us) {
-		if (!dict) {
-			return kIOReturnBadArgument;
-		}
-		bool ok __block = true;
-		dict->iterateObjects(^bool (const OSSymbol * key, OSObject * value) {
-			ok = setProperty(key, value);
-			return !ok;
-		});
-		ret = ok ? kIOReturnSuccess : kIOReturnNotWritable;
-		return ret;
-	}
-
-	ret = setProperties(properties);
-
-	if (kIOReturnUnsupported == ret) {
-		if (dict && reserved->uvars && (reserved->uvars->userServer == us)) {
-			ret = runPropertyActionBlock(^IOReturn (void) {
-				OSDictionary   * userProps;
-				IOReturn         ret;
-
-				userProps = OSDynamicCast(OSDictionary, getProperty(gIOUserServicePropertiesKey));
-				if (userProps) {
-				        userProps = (typeof(userProps))userProps->copyCollection();
-				} else {
-				        userProps = OSDictionary::withCapacity(4);
-				}
-				if (!userProps) {
-				        ret = kIOReturnNoMemory;
-				} else {
-				        bool ok = userProps->merge(dict);
-				        if (ok) {
-				                ok = setProperty(gIOUserServicePropertiesKey, userProps);
-					}
-				        OSSafeReleaseNULL(userProps);
-				        ret = ok ? kIOReturnSuccess : kIOReturnNotWritable;
-				}
-				return ret;
-			});
-		}
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOService::RemoveProperty_Impl(OSString * propertyName)
-{
-	IOUserServer * us  = (IOUserServer *)thread_iokit_tls_get(0);
-	IOReturn       ret = kIOReturnUnsupported;
-
-	if (NULL == propertyName) {
-		return kIOReturnUnsupported;
-	}
-	if (NULL == us) {
-		removeProperty(propertyName);
-		return kIOReturnSuccess;
-	}
-	if (reserved && reserved->uvars && reserved->uvars->userServer == us) {
-		ret = runPropertyActionBlock(^IOReturn (void) {
-			OSDictionary * userProps;
-			userProps = OSDynamicCast(OSDictionary, getProperty(gIOUserServicePropertiesKey));
-			if (userProps) {
-			        userProps = (OSDictionary *)userProps->copyCollection();
-			        if (!userProps) {
-			                return kIOReturnNoMemory;
-				}
-			        userProps->removeObject(propertyName);
-			        bool ok = setProperty(gIOUserServicePropertiesKey, userProps);
-			        OSSafeReleaseNULL(userProps);
-			        return ok ? kIOReturnSuccess : kIOReturnNotWritable;
-			} else {
-			        return kIOReturnNotFound;
-			}
-		});
-	}
-	return ret;
-}
 
 kern_return_t
 IOService::CopyProperties_Local(
@@ -601,58 +301,12 @@ IOService::CopyProperties_Local(
 	return props ? kIOReturnSuccess : kIOReturnNoMemory;
 }
 
-kern_return_t
-IOService::CopyProperties_Impl(
-	OSDictionary ** properties)
-{
-	return CopyProperties_Local(properties);
-}
 
-kern_return_t
-IOService::RequireMaxBusStall_Impl(
-	uint64_t u64ns)
-{
-	IOReturn ret;
-	UInt32   ns;
 
-	if (os_convert_overflow(u64ns, &ns)) {
-		return kIOReturnBadArgument;
-	}
-	ret = requireMaxBusStall(ns);
 
-	return ret;
-}
-
-#if PRIVATE_WIFI_ONLY
-kern_return_t
-IOService::UserSetProperties_Impl(
-	OSContainer * properties)
-{
-	return kIOReturnUnsupported;
-}
-
-kern_return_t
-IOService::SendIOMessageServicePropertyChange_Impl(void)
-{
-	return messageClients(kIOMessageServicePropertyChange);
-}
-#endif /* PRIVATE_WIFI_ONLY */
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOMemoryDescriptor::_CopyState_Impl(
-	_IOMDPrivateState * state)
-{
-	IOReturn ret;
-
-	state->length = _length;
-	state->options = _flags;
-
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
 
 kern_return_t
 IOMemoryDescriptor::GetLength(uint64_t * returnLength)
@@ -662,703 +316,43 @@ IOMemoryDescriptor::GetLength(uint64_t * returnLength)
 	return kIOReturnSuccess;
 }
 
-kern_return_t
-IOMemoryDescriptor::CreateMapping_Impl(
-	uint64_t options,
-	uint64_t address,
-	uint64_t offset,
-	uint64_t length,
-	uint64_t alignment,
-	IOMemoryMap ** map)
-{
-	IOReturn          ret;
-	IOMemoryMap     * resultMap;
-	IOOptionBits      koptions;
-	mach_vm_address_t atAddress;
 
-	ret       = kIOReturnSuccess;
-	koptions  = 0;
-	resultMap = NULL;
-
-	if (kIOMemoryMapFixedAddress & options) {
-		atAddress   = address;
-		koptions    = 0;
-	} else {
-		switch (kIOMemoryMapGuardedMask & options) {
-		default:
-		case kIOMemoryMapGuardedDefault:
-			koptions |= kIOMapGuardedSmall;
-			break;
-		case kIOMemoryMapGuardedNone:
-			break;
-		case kIOMemoryMapGuardedSmall:
-			koptions |= kIOMapGuardedSmall;
-			break;
-		case kIOMemoryMapGuardedLarge:
-			koptions |= kIOMapGuardedLarge;
-			break;
-		}
-		atAddress   = 0;
-		koptions   |= kIOMapAnywhere;
-	}
-
-	if ((kIOMemoryMapReadOnly & options) || (kIODirectionOut == getDirection())) {
-		if (!reserved || (current_task() != reserved->creator)) {
-			koptions   |= kIOMapReadOnly;
-		}
-	}
-
-	switch (0xFF00 & options) {
-	case kIOMemoryMapCacheModeDefault:
-		koptions |= kIOMapDefaultCache;
-		break;
-	case kIOMemoryMapCacheModeInhibit:
-		koptions |= kIOMapInhibitCache;
-		break;
-	case kIOMemoryMapCacheModeCopyback:
-		koptions |= kIOMapCopybackCache;
-		break;
-	case kIOMemoryMapCacheModeWriteThrough:
-		koptions |= kIOMapWriteThruCache;
-		break;
-	case kIOMemoryMapCacheModeRealTime:
-		koptions |= kIOMapRealTimeCache;
-		break;
-	default:
-		ret = kIOReturnBadArgument;
-	}
-
-	if (kIOReturnSuccess == ret) {
-		resultMap = createMappingInTask(current_task(), atAddress, koptions, offset, length);
-		if (!resultMap) {
-			ret = kIOReturnError;
-		}
-	}
-
-	*map = resultMap;
-
-	return ret;
-}
-
-kern_return_t
-IOMemoryDescriptor::CreateSubMemoryDescriptor_Impl(
-	uint64_t memoryDescriptorCreateOptions,
-	uint64_t offset,
-	uint64_t length,
-	IOMemoryDescriptor * ofDescriptor,
-	IOMemoryDescriptor ** memory)
-{
-	IOReturn             ret;
-	IOMemoryDescriptor * iomd;
-	IOByteCount          mdOffset;
-	IOByteCount          mdLength;
-	IOByteCount          mdEnd;
-
-	if (!ofDescriptor) {
-		return kIOReturnBadArgument;
-	}
-	if (memoryDescriptorCreateOptions & ~kIOMemoryDirectionOutIn) {
-		return kIOReturnBadArgument;
-	}
-	if (os_convert_overflow(offset, &mdOffset)) {
-		return kIOReturnBadArgument;
-	}
-	if (os_convert_overflow(length, &mdLength)) {
-		return kIOReturnBadArgument;
-	}
-	if (os_add_overflow(mdOffset, mdLength, &mdEnd)) {
-		return kIOReturnBadArgument;
-	}
-	if (mdEnd > ofDescriptor->getLength()) {
-		return kIOReturnBadArgument;
-	}
-
-	iomd = IOSubMemoryDescriptor::withSubRange(
-		ofDescriptor, mdOffset, mdLength, (IOOptionBits) memoryDescriptorCreateOptions);
-
-	if (iomd) {
-		ret = kIOReturnSuccess;
-		*memory = iomd;
-	} else {
-		ret = kIOReturnNoMemory;
-		*memory = NULL;
-	}
-
-	return ret;
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOMemoryDescriptor::CreateWithMemoryDescriptors_Impl(
-	uint64_t memoryDescriptorCreateOptions,
-	uint32_t withDescriptorsCount,
-	IOMemoryDescriptor ** const withDescriptors,
-	IOMemoryDescriptor ** memory)
-{
-	IOReturn             ret;
-	IOMemoryDescriptor * iomd;
-
-	if (!withDescriptors) {
-		return kIOReturnBadArgument;
-	}
-	if (!withDescriptorsCount) {
-		return kIOReturnBadArgument;
-	}
-	if (memoryDescriptorCreateOptions & ~kIOMemoryDirectionOutIn) {
-		return kIOReturnBadArgument;
-	}
-
-	for (unsigned int idx = 0; idx < withDescriptorsCount; idx++) {
-		if (NULL == withDescriptors[idx]) {
-			return kIOReturnBadArgument;
-		}
-	}
-
-	iomd = IOMultiMemoryDescriptor::withDescriptors(withDescriptors, withDescriptorsCount,
-	    (IODirection) memoryDescriptorCreateOptions, false);
-
-	if (iomd) {
-		ret = kIOReturnSuccess;
-		*memory = iomd;
-	} else {
-		ret = kIOReturnNoMemory;
-		*memory = NULL;
-	}
-
-	return ret;
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *  * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOUserClient::CreateMemoryDescriptorFromClient_Impl(
-	uint64_t memoryDescriptorCreateOptions,
-	uint32_t segmentsCount,
-	const IOAddressSegment segments[32],
-	IOMemoryDescriptor ** memory)
-{
-	IOReturn             ret;
-	IOMemoryDescriptor * iomd;
-	IOOptionBits         mdOptions;
-	IOUserUserClient   * me;
-	IOAddressRange     * ranges;
-
-	me = OSDynamicCast(IOUserUserClient, this);
-	if (!me) {
-		return kIOReturnBadArgument;
-	}
-	if (!me->fTask) {
-		return kIOReturnNotReady;
-	}
-
-	mdOptions = kIOMemoryThreadSafe;
-	if (kIOMemoryDirectionOut & memoryDescriptorCreateOptions) {
-		mdOptions |= kIODirectionOut;
-	}
-	if (kIOMemoryDirectionIn & memoryDescriptorCreateOptions) {
-		mdOptions |= kIODirectionIn;
-	}
-	if (!(kIOMemoryDisableCopyOnWrite & memoryDescriptorCreateOptions)) {
-		mdOptions |= kIOMemoryMapCopyOnWrite;
-	}
-
-	static_assert(sizeof(IOAddressRange) == sizeof(IOAddressSegment));
-	ranges = __DECONST(IOAddressRange *, &segments[0]);
-
-	iomd = IOMemoryDescriptor::withAddressRanges(
-		ranges, segmentsCount,
-		mdOptions, me->fTask);
-
-	if (iomd) {
-		ret = kIOReturnSuccess;
-		*memory = iomd;
-	} else {
-		ret = kIOReturnNoMemory;
-		*memory = NULL;
-	}
-
-	return ret;
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
-
-kern_return_t
-IOMemoryMap::_CopyState_Impl(
-	_IOMemoryMapPrivateState * state)
-{
-	IOReturn ret;
-
-	state->offset  = fOffset;
-	state->length  = getLength();
-	state->address = getAddress();
-	state->options = getMapOptions();
-
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
-
-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
-
-kern_return_t
-IOBufferMemoryDescriptor::Create_Impl(
-	uint64_t options,
-	uint64_t capacity,
-	uint64_t alignment,
-	IOBufferMemoryDescriptor ** memory)
-{
-	IOReturn ret;
-	IOOptionBits                 bmdOptions;
-	IOBufferMemoryDescriptor   * bmd;
-	IOMemoryDescriptorReserved * reserved;
-
-	if (options & ~((uint64_t) kIOMemoryDirectionOutIn)) {
-		// no other options currently defined
-		return kIOReturnBadArgument;
-	}
-	bmdOptions = (options & kIOMemoryDirectionOutIn) | kIOMemoryKernelUserShared | kIOMemoryThreadSafe;
-	bmd = IOBufferMemoryDescriptor::inTaskWithOptions(
-		kernel_task, bmdOptions, capacity, alignment);
-
-	*memory = bmd;
-
-	if (!bmd) {
-		return kIOReturnNoMemory;
-	}
-
-	reserved = bmd->getKernelReserved();
-	reserved->creator = current_task();
-	task_reference(reserved->creator);
-
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
-
-kern_return_t
-IOBufferMemoryDescriptor::SetLength_Impl(
-	uint64_t length)
-{
-	setLength(length);
-	return kIOReturnSuccess;
-}
 
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IODMACommand::Create_Impl(
-	IOService * device,
-	uint64_t options,
-	const IODMACommandSpecification * specification,
-	IODMACommand ** command)
-{
-	IOReturn ret;
-	IODMACommand   * dma;
-	IODMACommand::SegmentOptions segmentOptions;
-	IOMapper             * mapper;
 
-	if (options & ~((uint64_t) kIODMACommandCreateNoOptions)) {
-		// no other options currently defined
-		return kIOReturnBadArgument;
-	}
 
-	if (os_convert_overflow(specification->maxAddressBits, &segmentOptions.fNumAddressBits)) {
-		return kIOReturnBadArgument;
-	}
-	segmentOptions.fMaxSegmentSize            = 0;
-	segmentOptions.fMaxTransferSize           = 0;
-	segmentOptions.fAlignment                 = 1;
-	segmentOptions.fAlignmentLength           = 1;
-	segmentOptions.fAlignmentInternalSegments = 1;
-	segmentOptions.fStructSize                = sizeof(segmentOptions);
 
-	mapper = IOMapper::copyMapperForDevice(device);
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-	dma = IODMACommand::withSpecification(
-		kIODMACommandOutputHost64,
-		&segmentOptions,
-		kIODMAMapOptionDextOwner |
-		kIODMAMapOptionMapped,
-		mapper,
-		NULL);
-
-	OSSafeReleaseNULL(mapper);
-	*command = dma;
-
-	if (!dma) {
-		return kIOReturnNoMemory;
-	}
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
 
 #define fInternalState reserved
 
-kern_return_t
-IODMACommand::PrepareForDMA_Impl(
-	uint64_t options,
-	IOMemoryDescriptor * memory,
-	uint64_t offset,
-	uint64_t length,
-	uint64_t * flags,
-	uint32_t * segmentsCount,
-	IOAddressSegment * segments)
-{
-	IOReturn ret;
-	uint64_t lflags, mdFlags;
-	UInt32   numSegments;
-	UInt64   genOffset;
 
-	if (options & ~((uint64_t) kIODMACommandPrepareForDMANoOptions)) {
-		// no other options currently defined
-		return kIOReturnBadArgument;
-	}
 
-	if (memory == NULL) {
-		return kIOReturnBadArgument;
-	}
 
-	assert(fInternalState->fDextLock);
-	IOLockLock(fInternalState->fDextLock);
-
-	// uses IOMD direction
-	ret = memory->prepare();
-	if (kIOReturnSuccess != ret) {
-		goto exit;
-	}
-
-	ret = setMemoryDescriptor(memory, false);
-	if (kIOReturnSuccess != ret) {
-		memory->complete();
-		goto exit;
-	}
-
-	ret = prepare(offset, length);
-	if (kIOReturnSuccess != ret) {
-		clearMemoryDescriptor(false);
-		memory->complete();
-		goto exit;
-	}
-
-	static_assert(sizeof(IODMACommand::Segment64) == sizeof(IOAddressSegment));
-
-	numSegments = *segmentsCount;
-	genOffset   = 0;
-	ret = genIOVMSegments(&genOffset, segments, &numSegments);
-
-	if (kIOReturnSuccess != ret) {
-		clearMemoryDescriptor(true);
-		memory->complete();
-		goto exit;
-	}
-
-	mdFlags = fMemory->getFlags();
-	lflags  = 0;
-	if (kIODirectionOut & mdFlags) {
-		lflags |= kIOMemoryDirectionOut;
-	}
-	if (kIODirectionIn & mdFlags) {
-		lflags |= kIOMemoryDirectionIn;
-	}
-	*flags = lflags;
-	*segmentsCount = numSegments;
-
-exit:
-	IOLockUnlock(fInternalState->fDextLock);
-
-	return ret;
-}
-
-kern_return_t
-IODMACommand::CompleteDMA_Impl(
-	uint64_t options)
-{
-	IOReturn ret, completeRet;
-	IOMemoryDescriptor * md;
-
-	if (options & ~((uint64_t) kIODMACommandCompleteDMANoOptions)) {
-		// no other options currently defined
-		return kIOReturnBadArgument;
-	}
-
-	assert(fInternalState->fDextLock);
-	IOLockLock(fInternalState->fDextLock);
-
-	if (!fInternalState->fPrepared) {
-		ret = kIOReturnNotReady;
-		goto exit;
-	}
-
-	md = __DECONST(IOMemoryDescriptor *, fMemory);
-	if (md) {
-		md->retain();
-	}
-
-	ret = clearMemoryDescriptor(true);
-
-	if (md) {
-		completeRet = md->complete();
-		OSSafeReleaseNULL(md);
-		if (kIOReturnSuccess == ret) {
-			ret = completeRet;
-		}
-	}
-exit:
-	IOLockUnlock(fInternalState->fDextLock);
-
-	return ret;
-}
-
-kern_return_t
-IODMACommand::GetPreparation_Impl(
-	uint64_t * offset,
-	uint64_t * length,
-	IOMemoryDescriptor ** memory)
-{
-	IOReturn ret;
-	IOMemoryDescriptor * md;
-
-	if (!fActive) {
-		return kIOReturnNotReady;
-	}
-
-	ret = getPreparedOffsetAndLength(offset, length);
-	if (kIOReturnSuccess != ret) {
-		return ret;
-	}
-
-	if (memory) {
-		md = __DECONST(IOMemoryDescriptor *, fMemory);
-		*memory = md;
-		if (!md) {
-			ret = kIOReturnNotReady;
-		} else {
-			md->retain();
-		}
-	}
-	return ret;
-}
-
-kern_return_t
-IODMACommand::PerformOperation_Impl(
-	uint64_t options,
-	uint64_t dmaOffset,
-	uint64_t length,
-	uint64_t dataOffset,
-	IOMemoryDescriptor * data)
-{
-	IOReturn ret;
-	OSDataAllocation<uint8_t> buffer;
-	UInt64 copiedDMA;
-	IOByteCount mdOffset, mdLength, copied;
-
-	if (options & ~((uint64_t)
-	    (kIODMACommandPerformOperationOptionRead
-	    | kIODMACommandPerformOperationOptionWrite
-	    | kIODMACommandPerformOperationOptionZero))) {
-		// no other options currently defined
-		return kIOReturnBadArgument;
-	}
-
-	if (!fActive) {
-		return kIOReturnNotReady;
-	}
-	if (os_convert_overflow(dataOffset, &mdOffset)) {
-		return kIOReturnBadArgument;
-	}
-	if (os_convert_overflow(length, &mdLength)) {
-		return kIOReturnBadArgument;
-	}
-	if (length > fMemory->getLength()) {
-		return kIOReturnBadArgument;
-	}
-	buffer = OSDataAllocation<uint8_t>(length, OSAllocateMemory);
-	if (!buffer) {
-		return kIOReturnNoMemory;
-	}
-
-	switch (options) {
-	case kIODMACommandPerformOperationOptionZero:
-		bzero(buffer.data(), length);
-		copiedDMA = writeBytes(dmaOffset, buffer.data(), length);
-		if (copiedDMA != length) {
-			ret = kIOReturnUnderrun;
-			break;
-		}
-		ret = kIOReturnSuccess;
-		break;
-
-	case kIODMACommandPerformOperationOptionRead:
-	case kIODMACommandPerformOperationOptionWrite:
-
-		if (!data) {
-			ret = kIOReturnBadArgument;
-			break;
-		}
-		if (length > data->getLength()) {
-			ret = kIOReturnBadArgument;
-			break;
-		}
-		if (kIODMACommandPerformOperationOptionWrite == options) {
-			copied = data->readBytes(mdOffset, buffer.data(), mdLength);
-			if (copied != mdLength) {
-				ret = kIOReturnUnderrun;
-				break;
-			}
-			copiedDMA = writeBytes(dmaOffset, buffer.data(), length);
-			if (copiedDMA != length) {
-				ret = kIOReturnUnderrun;
-				break;
-			}
-		} else {       /* kIODMACommandPerformOperationOptionRead */
-			copiedDMA = readBytes(dmaOffset, buffer.data(), length);
-			if (copiedDMA != length) {
-				ret = kIOReturnUnderrun;
-				break;
-			}
-			copied = data->writeBytes(mdOffset, buffer.data(), mdLength);
-			if (copied != mdLength) {
-				ret = kIOReturnUnderrun;
-				break;
-			}
-		}
-		ret = kIOReturnSuccess;
-		break;
-	default:
-		ret = kIOReturnBadArgument;
-		break;
-	}
-
-	return ret;
-}
 
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-static kern_return_t
-OSActionCreateWithTypeNameInternal(OSObject * target, uint64_t targetmsgid, uint64_t msgid, size_t referenceSize, OSString * typeName, bool fromKernel, OSAction ** action)
-{
-	OSAction * inst = NULL;
-	void * reference = NULL; // must release
-	const OSSymbol *sym = NULL; // must release
-	OSObject *obj = NULL; // must release
-	const OSMetaClass *actionMetaClass = NULL; // do not release
-	kern_return_t ret;
-
-	if (fromKernel && typeName) {
-		/* The action is being constructed in the kernel with a type name */
-		sym = OSSymbol::withString(typeName);
-		actionMetaClass = OSMetaClass::getMetaClassWithName(sym);
-		if (actionMetaClass && actionMetaClass->getSuperClass() == OSTypeID(OSAction)) {
-			obj = actionMetaClass->alloc();
-			if (!obj) {
-				ret = kIOReturnNoMemory;
-				goto finish;
-			}
-			inst = OSDynamicCast(OSAction, obj);
-			obj = NULL; // prevent release
-			assert(inst); // obj is a subclass of OSAction so the dynamic cast should always work
-		} else {
-			DKLOG("Attempted to create action object with type \"%s\" which does not inherit from OSAction\n", typeName->getCStringNoCopy());
-			ret = kIOReturnBadArgument;
-			goto finish;
-		}
-	} else {
-		inst = OSTypeAlloc(OSAction);
-		if (!inst) {
-			ret = kIOReturnNoMemory;
-			goto finish;
-		}
-	}
-
-	if (referenceSize != 0) {
-		reference = IONewZeroData(uint8_t, referenceSize);
-		if (reference == NULL) {
-			ret = kIOReturnNoMemory;
-			goto finish;
-		}
-	}
-
-	inst->ivars = IONewZero(OSAction_IVars, 1);
-	if (!inst->ivars) {
-		ret = kIOReturnNoMemory;
-		goto finish;
-	}
-	if (target) {
-		target->retain();
-		if (!fromKernel && !OSDynamicCast(IOService, target)) {
-			IOUserServer * us;
-			us = (typeof(us))thread_iokit_tls_get(0);
-			inst->ivars->userServer = OSDynamicCast(IOUserServer, us);
-			assert(inst->ivars->userServer);
-			inst->ivars->userServer->retain();
-		}
-	}
-	inst->ivars->target        = target;
-	inst->ivars->targetmsgid   = targetmsgid;
-	inst->ivars->msgid         = msgid;
-
-	inst->ivars->reference     = reference;
-	inst->ivars->referenceSize = referenceSize;
-	reference = NULL; // prevent release
-
-	if (typeName) {
-		typeName->retain();
-	}
-	inst->ivars->typeName      = typeName;
-
-	*action = inst;
-	inst = NULL; // prevent release
-	ret = kIOReturnSuccess;
-
-finish:
-	OSSafeReleaseNULL(obj);
-	OSSafeReleaseNULL(sym);
-	OSSafeReleaseNULL(inst);
-	if (reference) {
-		IODeleteData(reference, uint8_t, referenceSize);
-	}
-
-	return ret;
-}
 
 kern_return_t
 OSAction::Create(OSAction_Create_Args)
 {
-	return OSAction::CreateWithTypeName(target, targetmsgid, msgid, referenceSize, NULL, action);
+	(void)target; (void)targetmsgid; (void)msgid; (void)referenceSize; (void)action;
+	return kIOReturnUnsupported;
 }
 
-kern_return_t
-OSAction::CreateWithTypeName(OSAction_CreateWithTypeName_Args)
-{
-	return OSActionCreateWithTypeNameInternal(target, targetmsgid, msgid, referenceSize, typeName, true, action);
-}
 
-kern_return_t
-OSAction::Create_Impl(
-	OSObject * target,
-	uint64_t targetmsgid,
-	uint64_t msgid,
-	size_t referenceSize,
-	OSAction ** action)
-{
-	return OSAction::CreateWithTypeName_Impl(target, targetmsgid, msgid, referenceSize, NULL, action);
-}
-
-kern_return_t
-OSAction::CreateWithTypeName_Impl(
-	OSObject * target,
-	uint64_t targetmsgid,
-	uint64_t msgid,
-	size_t referenceSize,
-	OSString * typeName,
-	OSAction ** action)
-{
-	return OSActionCreateWithTypeNameInternal(target, targetmsgid, msgid, referenceSize, typeName, false, action);
-}
 
 void
 OSAction::free()
@@ -1394,17 +388,6 @@ OSAction::SetAbortedHandler(OSActionAbortedHandler handler)
 	return kIOReturnSuccess;
 }
 
-void
-OSAction::Aborted_Impl(void)
-{
-	if (!os_atomic_cmpxchg(&ivars->aborted, false, true, relaxed)) {
-		// already aborted
-		return;
-	}
-	if (ivars->abortedHandler) {
-		ivars->abortedHandler();
-	}
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -1437,12 +420,6 @@ IODispatchSource::free()
 	super::free();
 }
 
-kern_return_t
-IODispatchSource::SetEnable_Impl(
-	bool enable)
-{
-	return SetEnableWithCompletion(enable, NULL);
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -1485,62 +462,7 @@ IOInterruptDispatchSourceInterrupt(OSObject * target, void * refCon,
 	IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
 }
 
-kern_return_t
-IOInterruptDispatchSource::Create_Impl(
-	IOService * provider,
-	uint32_t indexAndFlags,
-	IODispatchQueue * queue,
-	IOInterruptDispatchSource ** source)
-{
-	IOReturn ret;
-	IOInterruptDispatchSource * inst;
-	uint32_t index;
-	uint32_t flags;
 
-	index = indexAndFlags & kIOInterruptSourceIndexMask;
-	flags = indexAndFlags & ~kIOInterruptSourceIndexMask;
-
-	inst = OSTypeAlloc(IOInterruptDispatchSource);
-	if (!inst->init()) {
-		inst->free();
-		return kIOReturnNoMemory;
-	}
-
-	inst->ivars->lock = IOSimpleLockAlloc();
-
-	ret = provider->getInterruptType(index, &inst->ivars->interruptType);
-	if (kIOReturnSuccess != ret) {
-		OSSafeReleaseNULL(inst);
-		return ret;
-	}
-	ret = provider->registerInterrupt(index, inst, IOInterruptDispatchSourceInterrupt, inst->ivars);
-	if (kIOReturnSuccess == ret) {
-		inst->ivars->intIndex = index;
-		inst->ivars->flags    = flags;
-		inst->ivars->provider = provider;
-		inst->ivars->provider->retain();
-		*source = inst;
-	}
-	return ret;
-}
-
-kern_return_t
-IOInterruptDispatchSource::GetInterruptType_Impl(
-	IOService * provider,
-	uint32_t index,
-	uint64_t * interruptType)
-{
-	IOReturn ret;
-	int      type;
-
-	*interruptType = 0;
-	ret = provider->getInterruptType(index, &type);
-	if (kIOReturnSuccess == ret) {
-		*interruptType = type;
-	}
-
-	return ret;
-}
 
 bool
 IOInterruptDispatchSource::init()
@@ -1570,172 +492,11 @@ IOInterruptDispatchSource::free()
 	super::free();
 }
 
-kern_return_t
-IOInterruptDispatchSource::SetHandler_Impl(
-	OSAction * action)
-{
-	IOReturn ret;
-	OSAction * oldAction;
 
-	oldAction = (typeof(oldAction))ivars->action;
-	if (oldAction && OSCompareAndSwapPtr(oldAction, NULL, &ivars->action)) {
-		oldAction->release();
-	}
-	action->retain();
-	ivars->action = action;
 
-	ret = kIOReturnSuccess;
 
-	return ret;
-}
 
-kern_return_t
-IOInterruptDispatchSource::SetEnableWithCompletion_Impl(
-	bool enable,
-	IODispatchSourceCancelHandler handler)
-{
-	IOReturn ret;
-	IOInterruptState is;
 
-	if (enable == ivars->enable) {
-		return kIOReturnSuccess;
-	}
-
-	if (ivars->canceled) {
-		return kIOReturnUnsupported;
-	}
-	assert(ivars->provider != NULL);
-
-	if (enable) {
-		is = IOSimpleLockLockDisableInterrupt(ivars->lock);
-		ivars->enable = enable;
-		IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-		ret = ivars->provider->enableInterrupt(ivars->intIndex);
-	} else {
-		ret = ivars->provider->disableInterrupt(ivars->intIndex);
-		is = IOSimpleLockLockDisableInterrupt(ivars->lock);
-		ivars->enable = enable;
-		IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOInterruptDispatchSource::Cancel_Impl(
-	IODispatchSourceCancelHandler handler)
-{
-	IOInterruptState is;
-	IOService * provider;
-
-	is = IOSimpleLockLockDisableInterrupt(ivars->lock);
-	ivars->canceled = true;
-	if (ivars->waiter) {
-		thread_wakeup_thread((event_t) ivars, ivars->waiter);
-		ivars->waiter = NULL;
-	}
-	provider = ivars->provider;
-	if (provider) {
-		ivars->provider = NULL;
-	}
-	IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-
-	if (provider) {
-		(void) provider->unregisterInterrupt(ivars->intIndex);
-		provider->release();
-	}
-
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOInterruptDispatchSource::CheckForWork_Impl(
-	const IORPC rpc,
-	bool synchronous)
-{
-	IOReturn         ret = kIOReturnNotReady;
-	IOInterruptState is;
-	bool             willWait;
-	bool             canceled;
-	wait_result_t    waitResult;
-	uint64_t         icount;
-	uint64_t         itime;
-	thread_t         self;
-
-	self = current_thread();
-	icount = 0;
-	do {
-		willWait = false;
-		is = IOSimpleLockLockDisableInterrupt(ivars->lock);
-		canceled = ivars->canceled;
-		if (!canceled) {
-			if ((icount = ivars->count)) {
-				itime = ivars->time;
-				ivars->count = 0;
-				waitResult = THREAD_AWAKENED;
-			} else if (synchronous) {
-				assert(NULL == ivars->waiter);
-				ivars->waiter = self;
-				waitResult = assert_wait((event_t) ivars, THREAD_INTERRUPTIBLE);
-			}
-			willWait = (synchronous && (waitResult == THREAD_WAITING));
-			if (willWait && (kIOInterruptTypeLevel & ivars->interruptType) && ivars->enable) {
-				IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-				ivars->provider->enableInterrupt(ivars->intIndex);
-			} else {
-				IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-			}
-		} else {
-			IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-		}
-		if (willWait) {
-			waitResult = thread_block(THREAD_CONTINUE_NULL);
-			if (THREAD_INTERRUPTED == waitResult) {
-				is = IOSimpleLockLockDisableInterrupt(ivars->lock);
-				ivars->waiter = NULL;
-				IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-				canceled = true;
-				break;
-			}
-		}
-	} while (synchronous && !icount && !canceled);
-
-	if (icount && ivars->action) {
-		ret = InterruptOccurred(rpc, ivars->action, icount, itime);
-	}
-
-	return ret;
-}
-
-void
-IOInterruptDispatchSource::InterruptOccurred_Impl(
-	OSAction * action,
-	uint64_t count,
-	uint64_t time)
-{
-}
-
-kern_return_t
-IOInterruptDispatchSource::GetLastInterrupt_Impl(
-	uint64_t  * pCount,
-	uint64_t  * pTime)
-{
-	IOInterruptState is;
-	uint64_t count, time;
-
-	is = IOSimpleLockLockDisableInterrupt(ivars->lock);
-	count = ivars->count;
-	time  = ivars->time;
-	IOSimpleLockUnlockEnableInterrupt(ivars->lock, is);
-
-	if (pCount) {
-		*pCount = count;
-	}
-	if (pTime) {
-		*pTime = time;
-	}
-	return kIOReturnSuccess;
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -1753,189 +514,7 @@ struct IOServiceNotificationDispatchSource_IVars {
 	bool           enable;
 };
 
-kern_return_t
-IOServiceNotificationDispatchSource::Create_Impl(
-	OSDictionary * matching,
-	uint64_t options,
-	IODispatchQueue * queue,
-	IOServiceNotificationDispatchSource ** notification)
-{
-	IOUserServer * us;
-	IOReturn       ret;
-	IOServiceNotificationDispatchSource * inst;
 
-	inst = OSTypeAlloc(IOServiceNotificationDispatchSource);
-	if (!inst->init()) {
-		OSSafeReleaseNULL(inst);
-		return kIOReturnNoMemory;
-	}
-
-	us = (typeof(us))thread_iokit_tls_get(0);
-	assert(OSDynamicCast(IOUserServer, us));
-	if (!us) {
-		OSSafeReleaseNULL(inst);
-		return kIOReturnError;
-	}
-	inst->ivars->serverName = us->copyProperty(gIOUserServerNameKey);
-	if (!inst->ivars->serverName) {
-		OSSafeReleaseNULL(inst);
-		return kIOReturnNoMemory;
-	}
-
-	inst->ivars->lock    = IOLockAlloc();
-	if (!inst->ivars->lock) {
-		OSSafeReleaseNULL(inst);
-		return kIOReturnNoMemory;
-	}
-	for (uint32_t idx = 0; idx < kIOServiceNotificationTypeCount; idx++) {
-		inst->ivars->pending[idx] = OSArray::withCapacity(4);
-		if (!inst->ivars->pending[idx]) {
-			OSSafeReleaseNULL(inst);
-			return kIOReturnNoMemory;
-		}
-	}
-	inst->ivars->interestNotifiers = OSDictionary::withCapacity(4);
-	if (!inst->ivars->interestNotifiers) {
-		OSSafeReleaseNULL(inst);
-		return kIOReturnNoMemory;
-	}
-
-	inst->ivars->notifier = IOService::addMatchingNotification(gIOMatchedNotification, matching, 0 /*priority*/,
-	    ^bool (IOService * newService, IONotifier * notifier) {
-		bool         notifyReady = false;
-		IONotifier * interest = NULL;
-		OSObject   * serverName;
-		bool         okToUse;
-
-		serverName = newService->copyProperty(gIOUserServerNameKey);
-		okToUse = (serverName && inst->ivars->serverName->isEqualTo(serverName));
-		OSSafeReleaseNULL(serverName);
-		if (!okToUse) {
-		        OSObject * prop;
-		        OSObject * str;
-
-		        if (!newService->reserved->uvars || !newService->reserved->uvars->userServer) {
-		                return false;
-			}
-		        str = OSString::withCStringNoCopy(kIODriverKitAllowsPublishEntitlementsKey);
-		        if (!str) {
-		                return false;
-			}
-		        okToUse = newService->reserved->uvars->userServer->checkEntitlements(str, NULL, NULL);
-		        if (!okToUse) {
-		                if (kIODKLogSetup & gIODKDebug) {
-		                        DKLOG(DKS ": publisher entitlements check failed\n", DKN(newService));
-				}
-		                return false;
-			}
-		        prop = newService->copyProperty(kIODriverKitPublishEntitlementsKey);
-		        if (!prop) {
-		                return false;
-			}
-		        okToUse = us->checkEntitlements(prop, NULL, NULL);
-		        if (!okToUse) {
-		                if (kIODKLogSetup & gIODKDebug) {
-		                        DKLOG(DKS ": subscriber entitlements check failed\n", DKN(newService));
-				}
-		                return false;
-			}
-		}
-
-		IOLockLock(inst->ivars->lock);
-		notifyReady = (0 == inst->ivars->pending[kIOServiceNotificationTypeMatched]->getCount());
-		inst->ivars->pending[kIOServiceNotificationTypeMatched]->setObject(newService);
-		bool needInterest = (NULL == inst->ivars->interestNotifiers->getObject((const OSSymbol *) newService));
-		IOLockUnlock(inst->ivars->lock);
-
-		if (needInterest) {
-		        interest = newService->registerInterest(gIOGeneralInterest,
-		        ^IOReturn (uint32_t messageType, IOService * provider,
-		        void * messageArgument, size_t argSize) {
-				IONotifier * interest;
-				bool         notifyReady = false;
-
-				// after the notifier remove, IOServiceNotificationDispatchSource::free
-				// will not wait for this code to complete
-				if (!inst->taggedTryRetain(NULL)) {
-				        return kIOReturnSuccess;
-				}
-
-				switch (messageType) {
-				case kIOMessageServiceIsTerminated:
-					IOLockLock(inst->ivars->lock);
-					notifyReady = (0 == inst->ivars->pending[kIOServiceNotificationTypeTerminated]->getCount());
-					inst->ivars->pending[kIOServiceNotificationTypeTerminated]->setObject(provider);
-					if (inst->ivars->interestNotifiers != NULL) {
-					        interest = (typeof(interest))inst->ivars->interestNotifiers->getObject((const OSSymbol *) newService);
-					        assert(interest);
-					        interest->remove();
-					        inst->ivars->interestNotifiers->removeObject((const OSSymbol *) newService);
-					}
-					IOLockUnlock(inst->ivars->lock);
-					break;
-				default:
-					break;
-				}
-				if (notifyReady && inst->ivars->action) {
-				        inst->ServiceNotificationReady(inst->ivars->action);
-				}
-				inst->release();
-				return kIOReturnSuccess;
-			});
-		}
-		if (interest) {
-		        IOLockLock(inst->ivars->lock);
-		        inst->ivars->interestNotifiers->setObject((const OSSymbol *) newService, interest);
-		        IOLockUnlock(inst->ivars->lock);
-		}
-		if (notifyReady) {
-		        if (inst->ivars->action) {
-		                inst->ServiceNotificationReady(inst->ivars->action);
-			}
-		}
-		return false;
-	});
-
-	if (!inst->ivars->notifier) {
-		OSSafeReleaseNULL(inst);
-		ret = kIOReturnError;
-	}
-
-	*notification = inst;
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
-
-kern_return_t
-IOServiceNotificationDispatchSource::CopyNextNotification_Impl(
-	uint64_t * type,
-	IOService ** service,
-	uint64_t * options)
-{
-	IOService * next;
-	uint32_t    idx;
-
-	IOLockLock(ivars->lock);
-	for (idx = 0; idx < kIOServiceNotificationTypeCount; idx++) {
-		next = (IOService *) ivars->pending[idx]->getObject(0);
-		if (next) {
-			next->retain();
-			ivars->pending[idx]->removeObject(0);
-			break;
-		}
-	}
-	IOLockUnlock(ivars->lock);
-
-	if (idx == kIOServiceNotificationTypeCount) {
-		idx = kIOServiceNotificationTypeNone;
-	}
-	*type    = idx;
-	*service = next;
-	*options = 0;
-
-	return kIOReturnSuccess;
-}
 
 bool
 IOServiceNotificationDispatchSource::init()
@@ -1991,67 +570,9 @@ IOServiceNotificationDispatchSource::free()
 	super::free();
 }
 
-kern_return_t
-IOServiceNotificationDispatchSource::SetHandler_Impl(
-	OSAction * action)
-{
-	IOReturn ret;
-	bool     notifyReady;
 
-	notifyReady = false;
 
-	IOLockLock(ivars->lock);
-	OSSafeReleaseNULL(ivars->action);
-	action->retain();
-	ivars->action = action;
-	if (action) {
-		for (uint32_t idx = 0; idx < kIOServiceNotificationTypeCount; idx++) {
-			notifyReady = (ivars->pending[idx]->getCount());
-			if (notifyReady) {
-				break;
-			}
-		}
-	}
-	IOLockUnlock(ivars->lock);
 
-	if (notifyReady) {
-		ServiceNotificationReady(action);
-	}
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
-
-kern_return_t
-IOServiceNotificationDispatchSource::SetEnableWithCompletion_Impl(
-	bool enable,
-	IODispatchSourceCancelHandler handler)
-{
-	if (enable == ivars->enable) {
-		return kIOReturnSuccess;
-	}
-
-	IOLockLock(ivars->lock);
-	ivars->enable = enable;
-	IOLockUnlock(ivars->lock);
-
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOServiceNotificationDispatchSource::Cancel_Impl(
-	IODispatchSourceCancelHandler handler)
-{
-	return kIOReturnUnsupported;
-}
-
-kern_return_t
-IOServiceNotificationDispatchSource::CheckForWork_Impl(
-	const IORPC rpc,
-	bool synchronous)
-{
-	return kIOReturnNotReady;
-}
 
 kern_return_t
 IOServiceNotificationDispatchSource::DeliverNotifications(IOServiceNotificationBlock block)
@@ -2243,137 +764,14 @@ IOUserServer::waitInterruptTrap(void * p1, void * p2, void * p3, void * p4, void
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOUserServer::Create_Impl(
-	const char * name,
-	uint64_t tag,
-	uint64_t options,
-	OSString * bundleID,
-	IOUserServer ** server)
-{
-	IOReturn          ret;
-	IOUserServer    * us;
-	const OSSymbol  * sym;
-	OSNumber        * serverTag;
-	io_name_t         rname;
-	OSKext          * kext;
 
-	us = (typeof(us))thread_iokit_tls_get(0);
-	assert(OSDynamicCast(IOUserServer, us));
-	if (kIODKLogSetup & gIODKDebug) {
-		DKLOG(DKS "::Create(" DKS ") %p\n", DKN(us), name, tag, us);
-	}
-	if (!us) {
-		return kIOReturnError;
-	}
 
-	if (bundleID) {
-		kext = OSKext::lookupKextWithIdentifier(bundleID->getCStringNoCopy());
-		if (kext) {
-			us->setTaskLoadTag(kext);
-			us->setDriverKitUUID(kext);
-			us->setDriverKitStatistics(kext);
-			OSKext::OSKextLogDriverKitInfoLoad(kext);
-			OSSafeReleaseNULL(kext);
-		} else {
-			DKLOG(DKS "::Create(" DKS "): could not find OSKext for %s\n", DKN(us), name, tag, bundleID->getCStringNoCopy());
-		}
 
-		us->fAllocationName = kern_allocation_name_allocate(bundleID->getCStringNoCopy(), 0);
-		assert(us->fAllocationName);
-	}
-
-	sym       = OSSymbol::withCString(name);
-	serverTag = OSNumber::withNumber(tag, 64);
-
-	us->setProperty(gIOUserServerNameKey, (OSObject *) sym);
-	us->setProperty(gIOUserServerTagKey, serverTag);
-
-	serverTag->release();
-	OSSafeReleaseNULL(sym);
-
-	snprintf(rname, sizeof(rname), "IOUserServer(%s-0x%qx)", name, tag);
-	us->setName(rname);
-
-	us->retain();
-	*server = us;
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
-
-kern_return_t
-IOUserServer::RegisterService_Impl()
-{
-	kern_return_t ret = IOService::RegisterService_Impl();
-
-	return ret;
-}
-
-kern_return_t
-IOUserServer::Exit_Impl(
-	const char * reason)
-{
-	return kIOReturnUnsupported;
-}
-
-kern_return_t
-IOUserServer::LoadModule_Impl(
-	const char * path)
-{
-	return kIOReturnUnsupported;
-}
 
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IODispatchQueue::Create_Impl(
-	const char * name,
-	uint64_t options,
-	uint64_t priority,
-	IODispatchQueue ** queue)
-{
-	IODispatchQueue * result;
-	IOUserServer    * us;
 
-	result = OSTypeAlloc(IODispatchQueue);
-	if (!result) {
-		return kIOReturnNoMemory;
-	}
-	if (!result->init()) {
-		OSSafeReleaseNULL(result);
-		return kIOReturnNoMemory;
-	}
-
-	*queue = result;
-
-	if (!strcmp("Root", name)) {
-		us = (typeof(us))thread_iokit_tls_get(0);
-		assert(OSDynamicCast(IOUserServer, us));
-		us->setRootQueue(result);
-	}
-
-	if (kIODKLogSetup & gIODKDebug) {
-		DKLOG("IODispatchQueue::Create %s %p\n", name, result);
-	}
-
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IODispatchQueue::SetPort_Impl(
-	mach_port_t port)
-{
-	if (MACH_PORT_NULL != ivars->serverPort) {
-		return kIOReturnNotReady;
-	}
-	ivars->serverPort = ipc_port_copy_send_mqueue(port);
-	if (ivars->serverPort == MACH_PORT_NULL) {
-		return kIOReturnBadArgument;
-	}
-	return kIOReturnSuccess;
-}
 
 bool
 IODispatchQueue::init()
@@ -2446,9 +844,9 @@ OSMetaClassBase::Invoke(IORPC rpc)
 			} else if (action) {
 				us = action->ivars->userServer;
 			} else if ((eventLink = OSDynamicCast(IOEventLink, object))) {
-				us = eventLink->ivars->userServer;
+				us = NULL;
 			} else if ((workgroup = OSDynamicCast(IOWorkGroup, object))) {
-				us = workgroup->ivars->userServer;
+				us = NULL;
 			}
 		}
 	}
@@ -4270,7 +2668,7 @@ IOUserServer::clientClose(void)
 			        if (unexpectedExit) {
 			                provider->unregisterAllInterrupts();
 				}
-			        provider->ClientCrashed(nextService, 0);
+			        				/* provider->ClientCrashed(nextService, 0); */
 			}
 			return false;
 		});
@@ -4701,7 +3099,7 @@ IOUserServer::serviceNewUserClient(IOService * service, task_t owningTask, void 
     uint32_t type, OSDictionary * properties, IOUserClient ** handler)
 {
 	IOReturn           ret;
-	IOUserClient     * uc;
+	IOUserClient     * uc = NULL;
 	IOUserUserClient * userUC;
 	OSDictionary     * entitlements;
 	OSObject         * prop;
@@ -4724,7 +3122,7 @@ IOUserServer::serviceNewUserClient(IOService * service, task_t owningTask, void 
 	}
 
 	*handler = NULL;
-	ret = service->_NewUserClient(type, entitlements, &uc);
+	ret = kIOReturnUnsupported;
 	if (kIOReturnSuccess != ret || uc == NULL) {
 		OSSafeReleaseNULL(uc);
 		OSSafeReleaseNULL(entitlements);
@@ -5214,14 +3612,6 @@ IOUserServer::serviceReleasePMAssertion(IOService * service, IOPMDriverAssertion
 	return ret;
 }
 
-kern_return_t
-IOService::JoinPMTree_Impl(void)
-{
-	if (!reserved->uvars || !reserved->uvars->userServer) {
-		return kIOReturnNotReady;
-	}
-	return reserved->uvars->userServer->serviceJoinPMTree(this);
-}
 
 static kern_return_t
 acknowledgeSetPowerState(IOService * service)
@@ -5240,370 +3630,29 @@ acknowledgeSetPowerState(IOService * service)
 	return kIOReturnNotReady;
 }
 
-kern_return_t
-IOService::SetPowerState_Impl(
-	uint32_t powerFlags)
-{
-	if (kIODKLogPM & gIODKDebug) {
-		DKLOG(DKS "::SetPowerState(%d), %d\n", DKN(this), powerFlags, reserved->uvars->willPower);
-	}
-	return ::acknowledgeSetPowerState(this);
-}
 
-kern_return_t
-IOService::ChangePowerState_Impl(
-	uint32_t powerFlags)
-{
-	switch (powerFlags) {
-	case kIOServicePowerCapabilityOff:
-		changePowerStateToPriv(0);
-		break;
-	case kIOServicePowerCapabilityLow:
-		changePowerStateToPriv(1);
-		break;
-	case kIOServicePowerCapabilityOn:
-		changePowerStateToPriv(kUserServerMaxPowerState);
-		break;
-	default:
-		return kIOReturnBadArgument;
-	}
 
-	return kIOReturnSuccess;
-}
 
-kern_return_t
-IOService::SetPowerOverride_Impl(
-	bool enable)
-{
-	kern_return_t ret;
 
-	if (enable) {
-		ret = powerOverrideOnPriv();
-	} else {
-		ret = powerOverrideOffPriv();
-	}
 
-	return ret == IOPMNoErr ? kIOReturnSuccess : kIOReturnError;
-}
 
-kern_return_t
-IOService::_ClaimSystemWakeEvent_Impl(
-	IOService          * device,
-	uint64_t             flags,
-	const char         * reason,
-	OSContainer        * details)
-{
-	IOPMrootDomain * rootDomain;
-	IOOptionBits     pmFlags;
 
-	rootDomain = getPMRootDomain();
-	if (!rootDomain) {
-		return kIOReturnNotReady;
-	}
-	if (os_convert_overflow(flags, &pmFlags)) {
-		return kIOReturnBadArgument;
-	}
-	rootDomain->claimSystemWakeEvent(device, pmFlags, reason, details);
 
-	return kIOReturnSuccess;
-}
 
-kern_return_t
-IOService::Create_Impl(
-	IOService * provider,
-	const char * propertiesKey,
-	IOService ** result)
-{
-	OSObject       * inst;
-	IOService      * service;
-	OSString       * str;
-	const OSSymbol * sym;
-	OSObject       * prop = NULL;
-	OSObject       * moduleIdentifier = NULL;
-	OSObject       * userServerName = NULL;
-	OSDictionary   * properties = NULL;
-	OSDictionary   * copyProperties = NULL;
-	kern_return_t    ret;
 
-	if (provider != this) {
-		return kIOReturnUnsupported;
-	}
-	if (reserved == NULL || reserved->uvars == NULL) {
-		return kIOReturnUnsupported;
-	}
-
-	ret = kIOReturnUnsupported;
-	inst = NULL;
-	service = NULL;
-
-	prop = reserved->uvars->originalProperties->getObject(propertiesKey);
-	if (!prop) {
-		return kIOReturnBadArgument;
-	}
-	prop->retain();
-	properties = OSDynamicCast(OSDictionary, prop);
-	if (!properties) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-	copyProperties = OSDynamicCast(OSDictionary, properties->copyCollection());
-	if (!copyProperties) {
-		ret = kIOReturnNoMemory;
-		goto finish;
-	}
-	moduleIdentifier = copyProperty(gIOModuleIdentifierKey);
-	if (moduleIdentifier) {
-		copyProperties->setObject(gIOModuleIdentifierKey, moduleIdentifier);
-	}
-	userServerName = reserved->uvars->userServer->copyProperty(gIOUserServerNameKey);
-	if (userServerName) {
-		copyProperties->setObject(gIOUserServerNameKey, userServerName);
-	}
-
-	str = OSDynamicCast(OSString, copyProperties->getObject(gIOClassKey));
-	if (!str) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-	sym = OSSymbol::withString(str);
-	if (sym) {
-		inst = OSMetaClass::allocClassWithName(sym);
-		service = OSDynamicCast(IOService, inst);
-		if (service && service->init(copyProperties) && service->attach(this)) {
-			reserved->uvars->userServer->serviceAttach(service, this);
-			service->reserved->uvars->started = true;
-			ret = kIOReturnSuccess;
-			*result = service;
-		}
-		OSSafeReleaseNULL(sym);
-	}
-
-finish:
-	OSSafeReleaseNULL(prop);
-	OSSafeReleaseNULL(copyProperties);
-	OSSafeReleaseNULL(moduleIdentifier);
-	OSSafeReleaseNULL(userServerName);
-	if (kIOReturnSuccess != ret) {
-		OSSafeReleaseNULL(inst);
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOService::Terminate_Impl(
-	uint64_t options)
-{
-	IOUserServer * us;
-
-	if (options) {
-		return kIOReturnUnsupported;
-	}
-
-	us = (typeof(us))thread_iokit_tls_get(0);
-	if (us && (!reserved->uvars
-	    || (reserved->uvars->userServer != us))) {
-		return kIOReturnNotPermitted;
-	}
-	terminate(kIOServiceTerminateNeedWillTerminate);
-
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOService::NewUserClient_Impl(
-	uint32_t type,
-	IOUserClient ** userClient)
-{
-	return kIOReturnError;
-}
-
-kern_return_t
-IOService::_NewUserClient_Impl(
-	uint32_t type,
-	OSDictionary * entitlements,
-	IOUserClient ** userClient)
-{
-	return kIOReturnError;
-}
-
-kern_return_t
-IOService::SearchProperty_Impl(
-	const char * name,
-	const char * plane,
-	uint64_t options,
-	OSContainer ** property)
-{
-	OSObject   * object __block;
-	IOService  * provider;
-	IOOptionBits regOptions;
-
-	if (kIOServiceSearchPropertyParents & options) {
-		regOptions = kIORegistryIterateParents | kIORegistryIterateRecursively;
-	} else {
-		regOptions = 0;
-	}
-
-	object = copyProperty(name, IORegistryEntry::getPlane(plane), regOptions);
-
-	if (NULL == object) {
-		for (provider = this; provider; provider = provider->getProvider()) {
-			provider->runPropertyActionBlock(^IOReturn (void) {
-				OSDictionary * userProps;
-				object = provider->getProperty(name);
-				if (!object
-				&& (userProps = OSDynamicCast(OSDictionary, provider->getProperty(gIOUserServicePropertiesKey)))) {
-				        object = userProps->getObject(name);
-				}
-				if (object) {
-				        object->retain();
-				}
-				return kIOReturnSuccess;
-			});
-			if (object || !(kIORegistryIterateParents & regOptions)) {
-				break;
-			}
-		}
-	}
-
-	*property = object;
-
-	return object ? kIOReturnSuccess : kIOReturnNotFound;
-}
-
-kern_return_t
-IOService::StringFromReturn_Impl(
-	IOReturn retval,
-	OSString ** str)
-{
-	OSString *obj = OSString::withCString(stringFromReturn(retval));
-	*str = obj;
-	return obj ? kIOReturnSuccess : kIOReturnError;
-}
-
-#if PRIVATE_WIFI_ONLY
+#if 0
 const char *
 IOService::StringFromReturn(
 	IOReturn retval)
 {
 	return stringFromReturn(retval);
 }
-#endif /* PRIVATE_WIFI_ONLY */
+#endif
 
-kern_return_t
-IOService::CopyProviderProperties_Impl(
-	OSArray * propertyKeys,
-	OSArray ** properties)
-{
-	IOReturn    ret;
-	OSArray   * result;
-	IOService * provider;
 
-	result = OSArray::withCapacity(8);
-	if (!result) {
-		return kIOReturnNoMemory;
-	}
 
-	ret = kIOReturnSuccess;
-	for (provider = this; provider; provider = provider->getProvider()) {
-		OSObject     * obj;
-		OSDictionary * props;
 
-		obj = provider->copyProperty(gIOSupportedPropertiesKey);
-		props = OSDynamicCast(OSDictionary, obj);
-		if (!props) {
-			OSSafeReleaseNULL(obj);
-			props = provider->dictionaryWithProperties();
-		}
-		if (!props) {
-			ret = kIOReturnNoMemory;
-			break;
-		}
 
-		bool __block addClass = true;
-		if (propertyKeys) {
-			OSDictionary * retProps;
-			retProps = OSDictionary::withCapacity(4);
-			addClass = false;
-			if (!retProps) {
-				ret = kIOReturnNoMemory;
-				OSSafeReleaseNULL(props);
-				break;
-			}
-			propertyKeys->iterateObjects(^bool (OSObject * _key) {
-				OSString * key = OSDynamicCast(OSString, _key);
-				if (gIOClassKey->isEqualTo(key)) {
-				        addClass = true;
-				        return false;
-				}
-				retProps->setObject(key, props->getObject(key));
-				return false;
-			});
-			OSSafeReleaseNULL(props);
-			props = retProps;
-		}
-		if (addClass) {
-			OSArray * classes = OSArray::withCapacity(8);
-			if (!classes) {
-				OSSafeReleaseNULL(props);
-				ret = kIOReturnNoMemory;
-				break;
-			}
-			for (const OSMetaClass * meta = provider->getMetaClass(); meta; meta = meta->getSuperClass()) {
-				classes->setObject(meta->getClassNameSymbol());
-			}
-			props->setObject(gIOClassKey, classes);
-			OSSafeReleaseNULL(classes);
-		}
-		bool ok = result->setObject(props);
-		props->release();
-		if (!ok) {
-			ret = kIOReturnNoMemory;
-			break;
-		}
-	}
-	if (kIOReturnSuccess != ret) {
-		OSSafeReleaseNULL(result);
-	}
-	*properties = result;
-	return ret;
-}
-
-IOReturn
-IOService::AdjustBusy_Impl(int32_t delta)
-{
-	adjustBusy(delta);
-	return kIOReturnSuccess;
-}
-
-IOReturn
-IOService::GetBusyState_Impl(uint32_t *busyState)
-{
-	*busyState = getBusyState();
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOService::CreatePMAssertion_Impl(uint32_t assertionBits, uint64_t * assertionID, bool synced)
-{
-	*assertionID = kIOPMUndefinedDriverAssertionID;
-
-	if (!reserved->uvars || !reserved->uvars->userServer) {
-		return kIOReturnError;
-	}
-
-	return reserved->uvars->userServer->serviceCreatePMAssertion(this, assertionBits, assertionID, synced);
-}
-
-kern_return_t
-IOService::ReleasePMAssertion_Impl(uint64_t assertionID)
-{
-	if (!reserved->uvars || !reserved->uvars->userServer) {
-		return kIOReturnError;
-	}
-
-	return reserved->uvars->userServer->serviceReleasePMAssertion(this, assertionID);
-}
 
 void
 IOUserServer::serverAck(void)
@@ -5650,7 +3699,7 @@ IOUserServer::systemPower(uint8_t systemState, bool hibernate)
 				sleepDescription->setObject(gIOSystemStateSleepDescriptionHibernateStateKey, correctHibernateStateData);
 				OSSafeReleaseNULL(correctHibernateStateData);
 			}
-			getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStateSleepDescriptionKey, sleepDescription);
+			/* getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStateSleepDescriptionKey, sleepDescription); */
 			OSSafeReleaseNULL(sleepDescription);
 		}
 	}
@@ -5674,7 +3723,7 @@ IOUserServer::systemPower(uint8_t systemState, bool hibernate)
 			wakeDescription->setObject(gIOSystemStateWakeDescriptionContinuousTimeOffsetKey, prop);
 			OSSafeReleaseNULL(prop);
 #endif /* defined(__arm__) || defined(__arm64__) */
-			getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStateWakeDescriptionKey, wakeDescription);
+			/* getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStateWakeDescriptionKey, wakeDescription); */
 			OSSafeReleaseNULL(wakeDescription);
 		}
 	}
@@ -5788,7 +3837,7 @@ IOUserServer::systemHalt(int howto)
 			}
 			state = OSNumber::withNumber(haltStateFlags, 64);
 			haltDescription->setObject(gIOSystemStateHaltDescriptionHaltStateKey, state);
-			getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStateHaltDescriptionKey, haltDescription);
+			/* getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStateHaltDescriptionKey, haltDescription); */
 
 			OSSafeReleaseNULL(state);
 			OSSafeReleaseNULL(haltDescription);
@@ -5840,7 +3889,7 @@ IOUserServer::powerSourceChanged(bool acAttached)
 		return;
 	}
 	powerSourceDescription->setObject(gIOSystemStatePowerSourceDescriptionACAttachedKey, acAttached ? kOSBooleanTrue : kOSBooleanFalse);
-	getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStatePowerSourceDescriptionKey, powerSourceDescription);
+	/* getSystemStateNotificationService()->StateNotificationItemSet(gIOSystemStatePowerSourceDescriptionKey, powerSourceDescription); */
 
 	OSSafeReleaseNULL(powerSourceDescription);
 }
@@ -6109,7 +4158,7 @@ IOUserServer::serviceWillTerminate(IOService * client, IOService * provider, IOO
 			if (kIODKLogIPC & gIODKDebug) {
 				DKLOG(DKS "->Stop_async(" DKS ")\n", DKN(client), DKN(provider));
 			}
-			client->Stop_async(provider);
+			/* client->Stop_async(provider); */
 			ret = kIOReturnOffline;
 		} else {
 			if (kIODKLogIPC & gIODKDebug) {
@@ -6188,28 +4237,8 @@ IOUserServer::serviceDidStop(IOService * client, IOService * provider)
 	}
 }
 
-kern_return_t
-IOService::ClientCrashed_Impl(
-	IOService * client,
-	uint64_t    options)
-{
-	return kIOReturnUnsupported;
-}
 
-kern_return_t
-IOService::Stop_Impl(
-	IOService * provider)
-{
-	IOUserServer::serviceDidStop(this, provider);
 
-	return kIOReturnSuccess;
-}
-
-void
-IOService::Stop_async_Impl(
-	IOService * provider)
-{
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -6436,46 +4465,12 @@ IOUserUserClient::getTargetAndTrapForIndex( IOService **targetP, UInt32 index )
 	return (IOExternalTrap *)&trapTemplate[index];
 }
 
-kern_return_t
-IOUserClient::CopyClientEntitlements_Impl(OSDictionary ** entitlements)
-{
-	return kIOReturnUnsupported;
-};
 
 struct IOUserUserClientActionRef {
 	OSAsyncReference64 asyncRef;
 };
 
-void
-IOUserClient::KernelCompletion_Impl(
-	OSAction * action,
-	IOReturn status,
-	const unsigned long long * asyncData,
-	uint32_t asyncDataCount)
-{
-	IOUserUserClientActionRef * ref;
 
-	ref = (typeof(ref))action->GetReference();
-
-	IOUserClient::sendAsyncResult64(ref->asyncRef, status, (io_user_reference_t *) asyncData, asyncDataCount);
-}
-
-kern_return_t
-IOUserClient::_ExternalMethod_Impl(
-	uint64_t selector,
-	const unsigned long long * scalarInput,
-	uint32_t scalarInputCount,
-	OSData * structureInput,
-	IOMemoryDescriptor * structureInputDescriptor,
-	unsigned long long * scalarOutput,
-	uint32_t * scalarOutputCount,
-	uint64_t structureOutputMaximumSize,
-	OSData ** structureOutput,
-	IOMemoryDescriptor * structureOutputDescriptor,
-	OSAction * completion)
-{
-	return kIOReturnUnsupported;
-}
 
 IOReturn
 IOUserUserClient::clientMemoryForType(UInt32 type,
@@ -7022,42 +5017,6 @@ struct IOServiceStateNotificationDispatchSource_IVars {
 	bool                           fArmed;
 };
 
-kern_return_t
-IOServiceStateNotificationDispatchSource::Create_Impl(IOService * service, OSArray * items,
-    IODispatchQueue * queue, IOServiceStateNotificationDispatchSource ** outSource)
-{
-	kern_return_t kr;
-	IOServiceStateNotificationDispatchSource * source;
-
-	source = OSTypeAlloc(IOServiceStateNotificationDispatchSource);
-	source->init();
-
-	source->ivars->fStateNotification = service;
-	kr = service->stateNotificationListenerAdd(items, &source->ivars->fListener, ^kern_return_t () {
-		OSAction * action;
-
-		action = NULL;
-		IOLockLock(source->ivars->fLock);
-		if (source->ivars->fArmed && source->ivars->fAction) {
-		        source->ivars->fArmed = false;
-		        action = source->ivars->fAction;
-		        action->retain();
-		}
-		IOLockUnlock(source->ivars->fLock);
-		if (action) {
-		        source->StateNotificationReady(action);
-		        OSSafeReleaseNULL(action);
-		}
-		return kIOReturnSuccess;
-	});
-
-	if (kIOReturnSuccess != kr) {
-		OSSafeReleaseNULL(source);
-	}
-	*outSource = source;
-
-	return kr;
-}
 
 
 bool
@@ -7066,94 +5025,22 @@ IOServiceStateNotificationDispatchSource::init()
 	if (!IODispatchSource::init()) {
 		return false;
 	}
-	ivars = IOMallocType(IOServiceStateNotificationDispatchSource_IVars);
-	if (!ivars) {
-		return false;
-	}
-	ivars->fLock = IOLockAlloc();
-	if (!ivars->fLock) {
-		return false;
-	}
-	ivars->fArmed = true;
-
 	return true;
 }
 
 void
 IOServiceStateNotificationDispatchSource::free()
 {
-	if (ivars) {
-		if (ivars->fListener) {
-			ivars->fStateNotification->stateNotificationListenerRemove(ivars->fListener);
-		}
-		if (ivars->fLock) {
-			IOLockFree(ivars->fLock);
-		}
-		IOFreeType(ivars, IOServiceStateNotificationDispatchSource_IVars);
-	}
 	IODispatchSource::free();
 }
 
-kern_return_t
-IOServiceStateNotificationDispatchSource::SetHandler_Impl(OSAction * action)
-{
-	IOReturn ret;
-	bool     notifyReady;
 
-	notifyReady = false;
 
-	IOLockLock(ivars->fLock);
-	action->retain();
-	OSSafeReleaseNULL(ivars->fAction);
-	ivars->fAction = action;
-	if (action) {
-		notifyReady = true;
-	}
-	IOLockUnlock(ivars->fLock);
 
-	if (notifyReady) {
-		StateNotificationReady(action);
-	}
-	ret = kIOReturnSuccess;
-
-	return ret;
-}
-
-kern_return_t
-IOServiceStateNotificationDispatchSource::SetEnableWithCompletion_Impl(
-	bool enable,
-	IODispatchSourceCancelHandler handler)
-{
-	if (enable == ivars->fEnable) {
-		return kIOReturnSuccess;
-	}
-
-	IOLockLock(ivars->fLock);
-	ivars->fEnable = enable;
-	IOLockUnlock(ivars->fLock);
-
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOServiceStateNotificationDispatchSource::Cancel_Impl(
-	IODispatchSourceCancelHandler handler)
-{
-	return kIOReturnUnsupported;
-}
-
-kern_return_t
-IOServiceStateNotificationDispatchSource::StateNotificationBegin_Impl(void)
-{
-	IOLockLock(ivars->fLock);
-	ivars->fArmed = true;
-	IOLockUnlock(ivars->fLock);
-
-	return kIOReturnSuccess;
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
+#if 0
 #include <IOKit/IOServiceStateNotificationEventSource.h>
 
 OSDefineMetaClassAndStructors(IOServiceStateNotificationEventSource, IOEventSource)
@@ -7165,87 +5052,14 @@ OSMetaClassDefineReservedUnused(IOServiceStateNotificationEventSource, 4);
 OSMetaClassDefineReservedUnused(IOServiceStateNotificationEventSource, 5);
 OSMetaClassDefineReservedUnused(IOServiceStateNotificationEventSource, 6);
 OSMetaClassDefineReservedUnused(IOServiceStateNotificationEventSource, 7);
+#endif
 
-OSPtr<IOServiceStateNotificationEventSource>
-IOServiceStateNotificationEventSource::serviceStateNotificationEventSource(IOService *service,
-    OSArray * items,
-    ActionBlock inAction)
-{
-	kern_return_t kr;
-	IOServiceStateNotificationEventSource * source;
 
-	source = OSTypeAlloc(IOServiceStateNotificationEventSource);
-	if (source && !source->init(service, NULL)) {
-		OSSafeReleaseNULL(source);
-	}
 
-	if (!source) {
-		return nullptr;
-	}
 
-	source->fStateNotification = service;
-	kr = service->stateNotificationListenerAdd(items, &source->fListener, ^kern_return_t () {
-		if (!source->workLoop) {
-		        return kIOReturnSuccess;
-		}
-		source->workLoop->runActionBlock(^IOReturn (void) {
-			source->fArmed = true;
-			return kIOReturnSuccess;
-		});
-		source->signalWorkAvailable();
-		return kIOReturnSuccess;
-	});
 
-	if (kIOReturnSuccess != kr) {
-		OSSafeReleaseNULL(source);
-	}
 
-	if (source) {
-		source->setActionBlock((IOEventSource::ActionBlock) inAction);
-	}
 
-	return source;
-}
-
-void
-IOServiceStateNotificationEventSource::free()
-{
-	if (fListener) {
-		fStateNotification->stateNotificationListenerRemove(fListener);
-	}
-	IOEventSource::free();
-}
-
-void
-IOServiceStateNotificationEventSource::enable()
-{
-	fEnable = true;
-}
-
-void
-IOServiceStateNotificationEventSource::disable()
-{
-	fEnable = false;
-}
-
-void
-IOServiceStateNotificationEventSource::setWorkLoop(IOWorkLoop *inWorkLoop)
-{
-	IOEventSource::setWorkLoop(inWorkLoop);
-}
-
-bool
-IOServiceStateNotificationEventSource::checkForWork()
-{
-	ActionBlock intActionBlock = (ActionBlock) actionBlock;
-
-	if (fArmed) {
-		fArmed = false;
-		(intActionBlock)();
-	}
-
-	return false;
-}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -7323,7 +5137,7 @@ IOSystemStateNotification::initialize(void)
 		gIOSystemStateSleepDescriptionHibernateStateKey = OSSymbol::withCStringNoCopy(kIOSystemStateSleepDescriptionHibernateStateKey);
 		gIOSystemStateSleepDescriptionReasonKey = OSSymbol::withCStringNoCopy(kIOSystemStateSleepDescriptionReasonKey);
 
-		ret = me->StateNotificationItemCreate(gIOSystemStateSleepDescriptionKey, NULL);
+		ret = kIOReturnUnsupported;
 		assert(kIOReturnSuccess == ret);
 
 		gIOSystemStateWakeDescriptionKey = (OSString *)OSSymbol::withCStringNoCopy(kIOSystemStateWakeDescriptionKey);
@@ -7335,25 +5149,25 @@ IOSystemStateNotification::initialize(void)
 		OSDictionary * wakeDescription = OSDictionary::withCapacity(1);
 		OSObject * prop = OSNumber::withNumber(ml_get_conttime_offset(), sizeof(uint64_t) * CHAR_BIT);
 		wakeDescription->setObject(gIOSystemStateWakeDescriptionContinuousTimeOffsetKey, prop);
-		ret = me->StateNotificationItemCreate(gIOSystemStateWakeDescriptionKey, wakeDescription);
+		ret = kIOReturnUnsupported;
 		OSSafeReleaseNULL(prop);
 		OSSafeReleaseNULL(wakeDescription);
 		assert(kIOReturnSuccess == ret);
 #else /* !defined(__arm__) && !defined(__arm64__) */
-		ret = me->StateNotificationItemCreate(gIOSystemStateWakeDescriptionKey, NULL);
+		ret = kIOReturnUnsupported;
 		assert(kIOReturnSuccess == ret);
 #endif /* defined(__arm__) || defined(__arm64__) */
 
 		gIOSystemStateHaltDescriptionKey = (OSString *)OSSymbol::withCStringNoCopy(kIOSystemStateHaltDescriptionKey);
 		gIOSystemStateHaltDescriptionHaltStateKey = OSSymbol::withCStringNoCopy(kIOSystemStateHaltDescriptionHaltStateKey);
 
-		ret = me->StateNotificationItemCreate(gIOSystemStateHaltDescriptionKey, NULL);
+		ret = kIOReturnUnsupported;
 		assert(kIOReturnSuccess == ret);
 
 		gIOSystemStatePowerSourceDescriptionKey = (OSString *)OSSymbol::withCStringNoCopy(kIOSystemStatePowerSourceDescriptionKey);
 		gIOSystemStatePowerSourceDescriptionACAttachedKey = OSSymbol::withCStringNoCopy(kIOSystemStatePowerSourceDescriptionACAttachedKey);
 
-		ret = me->StateNotificationItemCreate(gIOSystemStatePowerSourceDescriptionKey, NULL);
+		ret = kIOReturnUnsupported;
 		assert(kIOReturnSuccess == ret);
 	}
 
@@ -7410,13 +5224,13 @@ IOSystemStateNotification::setProperties(OSObject * properties)
 		itemName = OSDynamicCast(OSString, value->getObject(kIOStateNotificationNameKey));
 		itemName->retain();
 		value->removeObject(kIOStateNotificationNameKey);
-		kr = StateNotificationItemCreate(itemName, value);
+		kr = kIOReturnUnsupported;
 		itemName->release();
 	} else if ((value = OSDynamicCast(OSDictionary, dict->getObject(kIOStateNotificationItemSetKey)))) {
 		itemName = OSDynamicCast(OSString, value->getObject(kIOStateNotificationNameKey));
 		itemName->retain();
 		value->removeObject(kIOStateNotificationNameKey);
-		kr = StateNotificationItemSet(itemName, value);
+		kr = kIOReturnUnsupported;
 		itemName->release();
 	} else {
 		kr = kIOReturnError;
@@ -7425,17 +5239,6 @@ IOSystemStateNotification::setProperties(OSObject * properties)
 	return kr;
 }
 
-kern_return_t
-IOService::CopySystemStateNotificationService_Impl(IOService ** outService)
-{
-	IOService * service;
-
-	service = getSystemStateNotificationService();
-	service->retain();
-	*outService = service;
-
-	return kIOReturnSuccess;
-}
 
 IOStateNotificationItem *
 IOService::stateNotificationItemCopy(OSString * itemName, OSDictionary * initialValue)
@@ -7468,88 +5271,8 @@ IOService::stateNotificationItemCopy(OSString * itemName, OSDictionary * initial
 	return item;
 }
 
-kern_return_t
-IOService::StateNotificationItemCreate_Impl(OSString * itemName, OSDictionary * value)
-{
-	IOStateNotificationItem * item;
 
-	item = stateNotificationItemCopy(itemName, value);
-	if (!item) {
-		return kIOReturnNoMemory;
-	}
-	item->release();
 
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOService::StateNotificationItemSet_Impl(OSString * itemName, OSDictionary * value)
-{
-	kern_return_t              ret = kIOReturnSuccess;
-	IOServiceStateChangeVars * ivars = reserved->svars;
-
-	OSSet                    * listeners = NULL;
-	IOStateNotificationItem  * item;
-
-	value->retain();
-	IOLockLock(ivars->fLock);
-	do {
-		item = (typeof(item))ivars->fItems->getObject(itemName);
-		if (!item) {
-			ret = kIOReturnNotFound;
-			value->release();
-			break;
-		}
-		OSSafeReleaseNULL(item->fValue);
-		item->fValue = value;
-		if (item->fListeners->getCount()) {
-			listeners = OSSet::withSet(item->fListeners);
-		}
-	} while (false);
-	IOLockUnlock(ivars->fLock);
-
-	if (listeners) {
-		listeners->iterateObjects(^bool (OSObject * object) {
-			IOStateNotificationListener * listener;
-
-			listener = (typeof(listener))object;
-			listener->fHandler();
-			return false;
-		});
-		OSSafeReleaseNULL(listeners);
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOService::StateNotificationItemCopy_Impl(OSString * itemName, OSDictionary ** outValue)
-{
-	IOServiceStateChangeVars * ivars = reserved->svars;
-
-	kern_return_t              ret;
-	IOStateNotificationItem  * item;
-	OSDictionary             * value;
-
-	IOLockLock(ivars->fLock);
-	item = (typeof(item))ivars->fItems->getObject(itemName);
-	if (item) {
-		value = item->fValue;
-	} else {
-		value = NULL;
-	}
-	if (!value) {
-		ret = kIOReturnNotFound;
-	} else {
-		value->retain();
-		ret = kIOReturnSuccess;
-	}
-	IOLockUnlock(ivars->fLock);
-
-	*outValue = value;
-
-	return ret;
-}
 
 kern_return_t
 IOService::stateNotificationListenerAdd(OSArray * items,
@@ -7625,92 +5348,8 @@ IOService::stateNotificationListenerRemove(IOStateNotificationListenerRef ref)
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOWorkGroup::Create_Impl(OSString * name, IOUserClient * userClient, IOWorkGroup ** workgroup)
-{
-	IOWorkGroup * inst = NULL;
-	IOUserUserClient * uc = NULL;
-	kern_return_t ret = kIOReturnError;
-	IOUserServer * us;
 
-	if (name == NULL) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
 
-	if (name->getLength() > kIOWorkGroupMaxNameLength) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-
-	uc = OSDynamicCast(IOUserUserClient, userClient);
-	if (uc == NULL) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-
-	inst = OSTypeAlloc(IOWorkGroup);
-	if (!inst->init()) {
-		inst->free();
-		inst = NULL;
-		ret = kIOReturnNoMemory;
-		goto finish;
-	}
-
-	us = (typeof(us))thread_iokit_tls_get(0);
-	inst->ivars->userServer = OSDynamicCast(IOUserServer, us);
-
-	if (inst->ivars->userServer == NULL) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-	inst->ivars->userServer->retain();
-
-	inst->ivars->name = name;
-	inst->ivars->name->retain();
-
-	inst->ivars->userClient = uc; // no retain
-
-	IOLockLock(uc->fLock);
-	uc->fWorkGroups->setObject(name, inst);
-	IOLockUnlock(uc->fLock);
-	ret = kIOReturnSuccess;
-
-finish:
-	if (ret != kIOReturnSuccess) {
-		OSSafeReleaseNULL(inst);
-	} else {
-		*workgroup = inst;
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOWorkGroup::InvalidateKernel_Impl(IOUserClient * client)
-{
-	IOUserUserClient * uc = OSDynamicCast(IOUserUserClient, client);
-
-	if (uc == NULL) {
-		return kIOReturnBadArgument;
-	}
-
-	if (uc != ivars->userClient) {
-		return kIOReturnBadArgument;
-	}
-
-	IOLockLock(uc->fLock);
-	uc->fWorkGroups->removeObject(ivars->name);
-	IOLockUnlock(uc->fLock);
-
-	return kIOReturnSuccess;
-}
-
-kern_return_t
-IOWorkGroup::SetWorkGroupPort_Impl(mach_port_t port)
-{
-	return kIOReturnUnsupported;
-}
 
 bool
 IOWorkGroup::init()
@@ -7718,106 +5357,18 @@ IOWorkGroup::init()
 	if (!OSObject::init()) {
 		return false;
 	}
-	ivars = IOMallocType(IOWorkGroup_IVars);
-
 	return true;
 }
 
 void
 IOWorkGroup::free()
 {
-	if (ivars) {
-		OSSafeReleaseNULL(ivars->userServer);
-		OSSafeReleaseNULL(ivars->name);
-		IOFreeType(ivars, IOWorkGroup_IVars);
-	}
-
 	OSObject::free();
 }
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-kern_return_t
-IOEventLink::Create_Impl(OSString * name, IOUserClient * userClient, IOEventLink ** eventlink)
-{
-	IOEventLink * inst = NULL;
-	IOUserUserClient * uc = NULL;
-	IOUserServer * us;
-	kern_return_t ret = kIOReturnError;
 
-	if (name == NULL) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-
-	if (name->getLength() > kIOEventLinkMaxNameLength) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-
-	uc = OSDynamicCast(IOUserUserClient, userClient);
-	if (uc == NULL) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-
-	inst = OSTypeAlloc(IOEventLink);
-	if (!inst->init()) {
-		inst->free();
-		inst = NULL;
-		ret = kIOReturnNoMemory;
-		goto finish;
-	}
-
-	us = (typeof(us))thread_iokit_tls_get(0);
-	inst->ivars->userServer = OSDynamicCast(IOUserServer, us);
-
-	if (inst->ivars->userServer == NULL) {
-		ret = kIOReturnBadArgument;
-		goto finish;
-	}
-	inst->ivars->userServer->retain();
-
-	inst->ivars->name = name;
-	inst->ivars->name->retain();
-
-	inst->ivars->userClient = uc; // no retain
-
-	IOLockLock(uc->fLock);
-	uc->fEventLinks->setObject(name, inst);
-	IOLockUnlock(uc->fLock);
-
-	ret = kIOReturnSuccess;
-
-finish:
-	if (ret != kIOReturnSuccess) {
-		OSSafeReleaseNULL(inst);
-	} else {
-		*eventlink = inst;
-	}
-
-	return ret;
-}
-
-kern_return_t
-IOEventLink::InvalidateKernel_Impl(IOUserClient * client)
-{
-	IOUserUserClient * uc = OSDynamicCast(IOUserUserClient, client);
-
-	if (uc == NULL) {
-		return kIOReturnBadArgument;
-	}
-
-	if (uc != ivars->userClient) {
-		return kIOReturnBadArgument;
-	}
-
-	IOLockLock(uc->fLock);
-	uc->fEventLinks->removeObject(ivars->name);
-	IOLockUnlock(uc->fLock);
-
-	return kIOReturnSuccess;
-}
 
 bool
 IOEventLink::init()
@@ -7825,25 +5376,12 @@ IOEventLink::init()
 	if (!OSObject::init()) {
 		return false;
 	}
-	ivars = IOMallocType(IOEventLink_IVars);
-
 	return true;
 }
 
 void
 IOEventLink::free()
 {
-	if (ivars) {
-		OSSafeReleaseNULL(ivars->userServer);
-		OSSafeReleaseNULL(ivars->name);
-		IOFreeType(ivars, IOEventLink_IVars);
-	}
-
 	OSObject::free();
 }
 
-kern_return_t
-IOEventLink::SetEventlinkPort_Impl(mach_port_t port __unused)
-{
-	return kIOReturnUnsupported;
-}

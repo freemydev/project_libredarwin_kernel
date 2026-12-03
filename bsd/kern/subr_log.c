@@ -75,8 +75,21 @@
 #include <firehose/chunk_private.h>
 #include <firehose/ioctl_private.h>
 #include <os/firehose_buffer_private.h>
+#ifndef FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT
+#define FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT 16
+#endif
+#ifndef FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES
+#define FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES 8
+#endif
+
+extern firehose_buffer_t __firehose_buffer_create(size_t *size);
+extern int __firehose_kernel_configuration_valid(uint8_t chunk_count, uint8_t io_pages);
 
 #include <os/log_private.h>
+#ifndef __firehose_merge_updates_declared
+#define __firehose_merge_updates_declared
+extern void __firehose_merge_updates(firehose_push_reply_t update);
+#endif
 #include <sys/ioctl.h>
 #include <sys/msgbuf.h>
 #include <sys/file_internal.h>
@@ -484,7 +497,8 @@ oslogioctl(__unused dev_t dev, u_long com, caddr_t data, __unused int flag, __un
 		}
 		break;
 	case LOGFLUSHED:
-		has_more = __firehose_merge_updates(*(firehose_push_reply_t *)(data));
+		__firehose_merge_updates(*(firehose_push_reply_t *)(data));
+		has_more = false;
 		bsd_log_lock_safe();
 		os_log_wakeup = has_more;
 		if (os_log_wakeup) {

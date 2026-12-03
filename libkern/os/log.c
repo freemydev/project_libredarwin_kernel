@@ -35,6 +35,12 @@
 #include <firehose/firehose_types_private.h>
 #include <firehose/tracepoint_private.h>
 #include <firehose/chunk_private.h>
+#ifndef OS_FIREHOSE_SPI
+#define OS_FIREHOSE_SPI 1
+#endif
+#ifndef KERNEL
+#define KERNEL 1
+#endif
 #include <os/firehose_buffer_private.h>
 #include <os/firehose.h>
 #include <os/log_private.h>

@@ -73,6 +73,9 @@
 #include <os/refcnt.h>
 
 #include <CodeSignature/Entitlements.h>
+#ifndef kCSWebBrowserNetworkEntitlement
+#define kCSWebBrowserNetworkEntitlement "com.apple.private.web-browser-networking"
+#endif
 
 #if SKYWALK
 #include <skywalk/os_skywalk_private.h>

@@ -1,0 +1,46 @@
+#ifndef _IOKIT_UIOEXTENSIBLEPANICLOG_H
+#define _IOKIT_UIOEXTENSIBLEPANICLOG_H
+
+#define IOExtensiblePaniclog_Create_Args \
+        OSData * uuid, \
+        OSString * data_id, \
+        uint32_t max_len, \
+        uint32_t options, \
+        IOExtensiblePaniclog ** out
+
+#define IOExtensiblePaniclog_SetActive_Args
+#define IOExtensiblePaniclog_SetInactive_Args
+#define IOExtensiblePaniclog_InsertData_Args OSData * data
+#define IOExtensiblePaniclog_AppendData_Args OSData * data
+#define IOExtensiblePaniclog_CopyMemoryDescriptor_Args IOBufferMemoryDescriptor ** mem
+#define IOExtensiblePaniclog_SetUsedLen_Args uint32_t used_len
+
+#define IOExtensiblePaniclog_Methods
+#define IOExtensiblePaniclog_KernelMethods \
+protected: \
+    /* _Impl methods */ \
+ \
+    static kern_return_t \
+    Create_Impl(IOExtensiblePaniclog_Create_Args); \
+ \
+    kern_return_t \
+    SetActive_Impl(); \
+ \
+    kern_return_t \
+    SetInactive_Impl(); \
+ \
+    kern_return_t \
+    InsertData_Impl(IOExtensiblePaniclog_InsertData_Args); \
+ \
+    kern_return_t \
+    AppendData_Impl(IOExtensiblePaniclog_AppendData_Args); \
+ \
+    kern_return_t \
+    CopyMemoryDescriptor_Impl(IOExtensiblePaniclog_CopyMemoryDescriptor_Args); \
+ \
+    kern_return_t \
+    SetUsedLen_Impl(IOExtensiblePaniclog_SetUsedLen_Args);
+
+#define IOExtensiblePaniclog_VirtualMethods
+
+#endif /* _IOKIT_UIOEXTENSIBLEPANICLOG_H */
