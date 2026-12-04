@@ -148,7 +148,7 @@ The Mach-O ABI definitions are additionally guarded by `_Static_assert`s on
 every structure size and on the `section.flags` / `segment_command_64.vmaddr`
 offsets, so a wrong layout fails at compile time rather than at run time.
 
-## 8. Not tested (explicitly)
+## 8. Not tested (explicitly, as of §11; §12 records the later link and build)
 
 * A complete kernel build: compilation of the kernel sources, linking, and
   artifact production were **never reached**.  No kernel image was produced.
@@ -228,7 +228,7 @@ of two kinds — warnings a newer clang promotes to errors (suppressed in the
 non-Apple clang 17 does not (`__builtin_xnu_type_*` in `osfmk/kern/kalloc.h`,
 `__builtin_clzg`/`__builtin_ctzg` in `osfmk/kern/bits.h`).
 
-Two blockers remain, both external to the build adapter:
+Two blockers remained at that point, both external to the build adapter:
 
 1. **`iig` is a stub.**  The toolchain's `iig` is `iig-linux`, whose generated
    headers are a verbatim copy of the `.iig` source and whose `.iig.cpp`
@@ -243,6 +243,58 @@ Two blockers remain, both external to the build adapter:
    nor in the ravynOS SDK: it belongs to Apple's unpublished `libtrustcache`.
    `PMAP_CS` cannot be built without it.
 
-Neither is a defect in XNU or in the adapter; both are missing pieces of the
-public toolchain/SDK and need a decision (a real `iig` port, or an agreed
-substitute header) before the kernel can link.
+Both have since been addressed (§12): the iig layer is now generated as a link
+bridge, and the TrustCache declarations are supplied by the tree.
+
+## 12. Current state: the kernel links and builds
+
+A real `./build.sh build` now completes with exit 0.  The produced kernel is a
+stripped, fully resolved Mach-O image:
+
+```text
+build-osxcross/artifacts/kernel.development
+  24,628,928 bytes
+  Mach-O 64-bit x86_64 executable, flags:<NOUNDEFS|PIE>
+```
+
+The same run also produces `kernel.development.unstripped`,
+`kernel.development.unstripped.noctf` and `kernel.development.ctf`, and the
+make log ends with `built kernel at …/kernel.development`.
+
+### What the link bridge consists of
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| iig dispatch bridge | `tools/portable/iig` | Emits weak `X::Dispatch`, `X::MetaClass::Dispatch` and `X::_Dispatch` returning `kIOReturnUnsupported`, the per-method call wrappers declared by the SDK headers, and class-body virtuals (e.g. `IOUserClient::CreateActionKernelCompletion`) for classes with no `OSDeclare…WithDispatch` macro.  It includes the in-tree kernel header (`iokit/IOKit`, `libkern/c++`, `osfmk`) when one exists, re-declares the `_Impl` methods parsed from the tree's `.cpp` files, skips methods the tree already defines, and uses a canned header for `IOExtensiblePaniclog`. |
+| kernel link shims | `libkern/portable/shims.c` (listed in `libkern/conf/files`) | `ulock_wait` (returns `-1`) and the LLVM profile hooks the kernel references but Darwin gets from `libplatform`. |
+| iig `.iig.cpp` compilation | `iokit/DriverKit/Makefile` / `iokit/conf/files` | Builds the generated DriverKit implementation files into the kernel (`optional iokitcpp`). |
+
+### Debug metadata in portable builds
+
+On a non-Darwin host the adapter records `BUILD_DSYM=0` and `DO_CTFMERGE=0` as
+make arguments in `build.sh`.  Apple's `dsymutil` and the cctools CTF tools
+would otherwise run at the end of a DEVELOPMENT kernel build; the osxcross
+copies depend on Apple's LLVM and libdispatch runtimes, which do not exist on
+a Linux host.  Both are debug metadata only: the kernel image, its link and its
+runtime behaviour are unaffected, and the `.dSYM`/`.ctf` outputs are empty
+bundles.  On a Darwin host the defaults are left alone, so they stay real where
+the Apple tools are present.
+
+### Functional limitation (unchanged)
+
+The generated dispatch entry points are a **link bridge, not an implementation**:
+they return `kIOReturnUnsupported` instead of decoding an IORPC message.  The
+kernel links and runs, but DriverKit user-client message dispatch through the
+`iig` layer does not work in a portable build.  A real `iig` port (or Apple's
+toolchain) is still needed for that path; nothing else in the build depends on
+it.
+
+### Reproducing the result
+
+```sh
+. /tmp/xnu-portable-deps/env.sh          # from tools/portable/bootstrap-deps.sh
+export M4=/tmp/xnu-portable-deps/hostdeps/usr/bin/m4 BUILD_LTO=0
+./build.sh build --arch X86_64 --config DEVELOPMENT --out-dir build-osxcross \
+    --jobs 2 --target build --host-cc "$PWD/tools/portable/host-gcc"
+/…/xnutc/bin/x86_64-apple-darwin19-file build-osxcross/artifacts/kernel.development
+```

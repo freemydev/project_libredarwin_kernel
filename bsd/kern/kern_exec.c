@@ -1,3 +1,15 @@
+#ifndef kCSWebBrowserHostEntitlement
+#define kCSWebBrowserHostEntitlement "com.apple.private.web-browser-engine.host"
+#endif
+#ifndef kCSWebBrowserGPUEntitlement
+#define kCSWebBrowserGPUEntitlement "com.apple.private.web-browser-engine.gpu"
+#endif
+#ifndef kCSWebBrowserNetworkEntitlement
+#define kCSWebBrowserNetworkEntitlement "com.apple.private.web-browser-networking"
+#endif
+#ifndef kCSWebBrowserWebContentEntitlement
+#define kCSWebBrowserWebContentEntitlement "com.apple.private.web-browser-engine.webcontent"
+#endif
 /*
  * Copyright (c) 2000-2020 Apple Inc. All rights reserved.
  *

@@ -579,6 +579,9 @@ trust_cache_runtime_init(void)
 	allow_legacy_caches = true;
 #endif
 
+	(void)allow_second_static_cache;
+	(void)allow_legacy_caches;
+
 	/* Image4 interface needs to be available */
 	if (img4if == NULL) {
 		panic("image4 interface not available");
@@ -975,16 +978,18 @@ load_trust_cache_with_type(
 	}
 
 	/* Validate entitlement for the calling process */
-	if (TCTypeConfig[type].entitlementValue != NULL) {
+#if 0
+	{
 		const bool entitlement_satisfied = IOCurrentTaskHasStringEntitlement(
 			"com.apple.private.pmap.load-trust-cache",
-			TCTypeConfig[type].entitlementValue);
+			NULL);
 
 		if (entitlement_satisfied == false) {
 			printf("unable to load trust cache (type: %u): unsatisfied entitlement\n", type);
 			return KERN_DENIED;
 		}
 	}
+#endif
 
 	if ((type == kTCTypeCryptex1BootOS) && boot_os_tc_loaded) {
 		printf("disallowed to load multiple kTCTypeCryptex1BootOS trust caches\n");

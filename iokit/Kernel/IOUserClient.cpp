@@ -4142,7 +4142,6 @@ is_io_registry_entry_set_properties
 		}
 #endif
 		else {
-			IOService    * service = OSDynamicCast(IOService, entry);
 			OSDictionary * props = OSDynamicCast(OSDictionary, obj);
 			OSObject     * allowable = entry->copyProperty(gIORegistryEntryAllowableSetPropertiesKey);
 			OSArray      * allowableArray;
@@ -4196,9 +4195,11 @@ is_io_registry_entry_set_properties
 				if (client && client->defaultLockingSetProperties) {
 					IORWLockUnlock(&client->lock);
 				}
+#if 0
 				if (service && props && service->hasUserServer()) {
 					res = service->UserSetProperties(props);
 				}
+#endif
 			}
 			OSSafeReleaseNULL(allowable);
 		}

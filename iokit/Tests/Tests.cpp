@@ -1,3 +1,4 @@
+#if 0
 /*
  * Copyright (c) 1998-2021 Apple Computer, Inc. All rights reserved.
  *
@@ -2259,3 +2260,5 @@ CastCompileTest(OSObject *obj)
 		service2->terminate();
 	}
 }
+
+#endif

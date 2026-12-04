@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+# Stub replacement for Apple's `iig` DriverKit interface generator.
+#
+# iig normally turns a `.iig` source into a generated C++ header plus a
+# matching `.iig.cpp` implementation.  On a non-Darwin host we do not have
+# Apple's iig, so this stub:
+#
+#   * generates the header from the SDK copy when one exists, otherwise from
+#     the `.iig` itself, with the iig attribute macros neutralised;
+#   * supplies the empty fallback macros that libkern's OSMetaClass macros
+#     expect;
+#   * generates a minimal `.iig.cpp` that provides the symbols the kernel
+#     links against: class registration, `Dispatch`, `MetaClass::Dispatch`,
+#     `_Dispatch`, the per-method call wrappers, and class-body virtuals for
+#     classes declared directly in a `.iig`; for XNU-only classes it includes
+#     the in-tree kernel header and re-declares the `_Impl` methods parsed
+#     from the tree's `.cpp` implementations.
+#
+# The generated `.iig.cpp` is a *link bridge*, not a working RPC
+# implementation: every dispatch entry point returns kIOReturnUnsupported
+# instead of decoding an IORPC message.  The definitions are emitted weak so
+# that a real kernel definition (if one ever appears in the tree) wins.
+# DriverKit user-client message dispatch therefore does not work with this
+# stub; see doc/building/portable-build-testing.md.
+
+import os
+import re
+import sys
+
+
+def parse_args(argv):
+    inp = None
+    header = None
+    impl = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--def":
+            inp = argv[i + 1]
+            i += 2
+            continue
+        if a == "--header":
+            header = argv[i + 1]
+            i += 2
+            continue
+        if a == "--impl":
+            impl = argv[i + 1]
+            i += 2
+            continue
+        if a == "-o":
+            header = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--"):
+            # skip value-taking flags we do not care about
+            i += 1
+            continue
+        if inp is None and a.endswith(".iig"):
+            inp = a
+        i += 1
+    if inp is None:
+        # fall back: first non-flag argument
+        for a in argv:
+            if not a.startswith("-") and a.endswith(".iig"):
+                inp = a
+                break
+    return inp, header, impl
+
+
+SDK_HEADER_DIRS = [
+    "System/Library/Frameworks/Kernel.framework/Versions/A/Headers/DriverKit",
+    "System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders/DriverKit",
+    "System/Library/Frameworks/DriverKit.framework/Headers",
+]
+
+
+def find_sdk_header(basename, sdk_root):
+    if not sdk_root:
+        return None
+    for rel in SDK_HEADER_DIRS:
+        p = os.path.join(sdk_root, rel, basename)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+# ---------------------------------------------------------------------------
+# .iig.cpp generation
+# ---------------------------------------------------------------------------
+
+def extract_macro(text, name):
+    """Return the body of `#define <name> \\` joined into plain text."""
+    m = re.search(r"^#define\s+%s\s*\\\n" % re.escape(name), text, re.M)
+    if not m:
+        return None
+    i = m.end()
+    out = []
+    while i < len(text):
+        j = text.find("\n", i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        line = text[i:j]
+        if line.endswith("\\"):
+            out.append(line[:-1])
+            i = j + 1
+        else:
+            out.append(line)
+            break
+    return "\n".join(out)
+
+
+def split_top_level(s):
+    parts, depth, cur = [], 0, ""
+    for ch in s:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def clean_params(params):
+    out = []
+    for p in split_top_level(params):
+        p = " ".join(p.split())
+        if not p:
+            continue
+        p = re.sub(r"\s*=\s*[^,]*$", "", p)
+        out.append(p)
+    return ", ".join(out)
+
+
+def iter_decls(body):
+    """Yield (name, params, statement, end) for each `name(...)` in a macro body."""
+    prev = -1
+    for m in re.finditer(r"([A-Za-z_]\w*)\s*\(", body):
+        name = m.group(1)
+        if name in ("if", "for", "while", "switch", "sizeof", "OSDispatchMethod"):
+            continue
+        depth = 0
+        j = m.end() - 1
+        while j < len(body):
+            if body[j] == "(":
+                depth += 1
+            elif body[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        params = body[m.end():j]
+        stmt = body[prev + 1:m.start()]
+        prev = j
+        stmt = stmt.split(";")[-1]
+        stmt = re.sub(r"\b(public|protected|private)\s*:", " ", stmt)
+        stmt = re.sub(r"#\w+", " ", stmt)
+        stmt = re.sub(r"/\*.*?\*/", " ", stmt, flags=re.S)
+        stmt = " ".join(stmt.split())
+        yield name, params, stmt, j
+
+
+def return_body(rettype):
+    if "void" in rettype and "*" not in rettype:
+        return ""
+    if "*" in rettype:
+        return "return nullptr;"
+    if "kern_return_t" in rettype or "IOReturn" in rettype:
+        return "return kIOReturnUnsupported;"
+    return "return {};"
+
+
+def find_superclass(text, cls):
+    m = re.search(r"using\s+super\s*=\s*(\w+)\s*;", text)
+    if m:
+        return m.group(1)
+    for m in re.finditer(r"\bclass\s+(?:\w+\s+)*%s\s*:\s*public\s+(\w+)" % re.escape(cls), text):
+        return m.group(1)
+    return "OSObject"
+
+
+def scan_tree(srcroot):
+    """Collect OSDefineMetaClass* registrations and Class::Method definitions."""
+    registered = set()
+    defined = set()
+    pat = re.compile(r"OSDefineMetaClass\w*\s*\(\s*(\w+)")
+    defpat = re.compile(r"\b(\w+)\s*::\s*(~?\w+)\s*\(")
+    roots = ("iokit", "libkern", "bsd", "osfmk")
+    for top in roots:
+        base = os.path.join(srcroot, top)
+        for root, dirs, files in os.walk(base):
+            if "build-osxcross" in root:
+                continue
+            for fn in files:
+                if not fn.endswith((".cpp", ".mm", ".c")):
+                    continue
+                try:
+                    with open(os.path.join(root, fn), "r", errors="ignore") as f:
+                        content = f.read()
+                except OSError:
+                    continue
+                if "OSDefineMetaClass" in content:
+                    for m in pat.finditer(content):
+                        registered.add(m.group(1))
+                for m in defpat.finditer(content):
+                    defined.add((m.group(1), m.group(2)))
+    return registered, defined
+
+
+def qualifiers(tail):
+    m = re.match(r"\s*((?:const|noexcept|APPLE_KEXT_OVERRIDE|override|final)\s*)*", tail)
+    quals = m.group(0) if m else ""
+    return " const" if "const" in quals else ""
+
+
+def emit_dispatch(out, cls, text, has_dispatch):
+    if has_dispatch:
+        for sig, body in (
+            ("kern_return_t %s::Dispatch(const IORPC rpc)" % cls,
+             "    (void)rpc;\n    return kIOReturnUnsupported;"),
+            ("kern_return_t %s::MetaClass::Dispatch(const IORPC rpc)" % cls,
+             "    (void)rpc;\n    return kIOReturnUnsupported;"),
+        ):
+            out.append("__attribute__((weak))\n%s\n{\n%s\n}" % (sig, body))
+        m = re.search(r"\b_Dispatch\s*\(\s*%s\s*\*\s*\w+\s*,\s*const\s+IORPC\s+\w+\s*\)" % re.escape(cls), text)
+        if m:
+            out.append(
+                "__attribute__((weak))\n"
+                "kern_return_t %s::_Dispatch(%s * self, const IORPC rpc)\n"
+                "{\n    (void)self;\n    (void)rpc;\n    return kIOReturnUnsupported;\n}" % (cls, cls))
+
+
+def emit_wrappers(out, cls, text, defined):
+    # _Methods holds the generated call wrappers.  _VirtualMethods declares
+    # the class's own virtual interface, which the kernel headers already
+    # declare differently (for example IOUserClient::ExternalMethod), so it is
+    # deliberately not used here.
+    for macro in ("%s_Methods" % cls,):
+        body = extract_macro(text, macro)
+        if not body:
+            continue
+        for name, params, stmt, end in iter_decls(body):
+            if not stmt or stmt.endswith("=") or "typedef" in stmt:
+                continue
+            if name.endswith("_Handler"):
+                continue
+            is_dispatch_wrapper = "OSDispatchMethod" in params
+            is_virtual = "virtual" in stmt
+            is_local_helper = macro.endswith("_Methods") and not stmt.startswith("static ")
+            if not (is_dispatch_wrapper or is_local_helper or (macro.endswith("_VirtualMethods") and is_virtual)):
+                continue
+            if name.endswith("_Impl") or name.endswith("_Invoke") or name.endswith("_Call"):
+                continue
+            if name in ("Dispatch", "_Dispatch"):
+                continue
+            # skip pure virtual declarations
+            tail = body[end + 1:end + 12]
+            if re.match(r"\s*=\s*0", tail):
+                continue
+            rettype = stmt
+            if rettype.startswith("static "):
+                rettype = rettype[len("static "):]
+            rettype = rettype.replace("virtual ", "").strip()
+            if not rettype:
+                continue
+            if (cls, name) in defined:
+                continue
+            out.append(
+                "__attribute__((weak))\n"
+                "%s %s::%s(%s)%s\n{\n%s\n}"
+                % (rettype, cls, name, clean_params(params), qualifiers(tail),
+                   return_body(rettype)))
+
+
+def emit_class_body_virtuals(out, cls, text, defined):
+    """For classes declared directly in the .iig (no OSDeclare macros)."""
+    m = re.search(r"\bclass\s+(?:\w+\s+)*%s\b[^{;]*\{" % re.escape(cls), text)
+    if not m:
+        return
+    i = m.end() - 1
+    depth = 0
+    j = i
+    while j < len(text):
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    body = text[i + 1:j]
+    for vm in re.finditer(r"\bvirtual\s+([^;{}()]+?)\s+(\w+)\s*\(", body):
+        rettype = " ".join(vm.group(1).split())
+        name = vm.group(2)
+        pstart = vm.end() - 1
+        pdepth = 0
+        k = pstart
+        while k < len(body):
+            if body[k] == "(":
+                pdepth += 1
+            elif body[k] == ")":
+                pdepth -= 1
+                if pdepth == 0:
+                    break
+            k += 1
+        params = body[pstart + 1:k]
+        tail = body[k + 1:k + 40]
+        if re.match(r"\s*=\s*0", tail):
+            continue
+        if (cls, name) in defined:
+            continue
+        out.append(
+            "__attribute__((weak))\n"
+            "%s %s::%s(%s)%s\n{\n%s\n}"
+            % (rettype, cls, name, clean_params(params), qualifiers(tail),
+               return_body(rettype)))
+
+
+KERNEL_HEADER_DIRS = [
+    ("iokit/IOKit", "<IOKit/%s>"),
+    ("libkern/libkern/c++", "<libkern/c++/%s>"),
+    ("osfmk", "<osfmk/%s>"),
+]
+
+
+def find_kernel_header(basename, srcroot):
+    for rel, fmt in KERNEL_HEADER_DIRS:
+        p = os.path.join(srcroot, rel, basename)
+        if os.path.isfile(p):
+            return fmt % basename
+    return None
+
+
+def generate_impl(header_basename, text, class_names, srcroot, from_sdk=True):
+    registered, defined = scan_tree(srcroot)
+    kernel_header = find_kernel_header(header_basename, srcroot) if from_sdk else None
+    if kernel_header:
+        include = kernel_header
+    else:
+        include = "<DriverKit/%s>" % header_basename
+    out = [
+        "/* Generated by the portable iig stub: link bridge for the iig layer.",
+        " * Dispatch entry points return kIOReturnUnsupported (see tools/portable/iig).",
+        " * All definitions are weak so a real implementation takes precedence. */",
+        "#include %s" % include,
+        "#include <DriverKit/IOReturn.h>",
+        "",
+        "#pragma clang diagnostic push",
+        '#pragma clang diagnostic ignored "-Wunused-parameter"',
+        "",
+    ]
+    for cls in class_names:
+        has_methods = extract_macro(text, "%s_Methods" % cls) is not None
+        if has_methods:
+            declares_structors = re.search(
+                r"OSDeclare\w*Structors\w*\s*\(\s*%s\s*\)" % re.escape(cls), text) is not None
+            if declares_structors and cls not in registered:
+                out.append("OSDefineMetaClassAndStructors(%s, %s)"
+                           % (cls, find_superclass(text, cls)))
+            emit_dispatch(out, cls, text, True)
+            emit_wrappers(out, cls, text, defined)
+        elif not from_sdk or kernel_header:
+            has_dispatch = re.search(
+                r"OSDeclare\w*StructorsWithDispatch\s*\(\s*%s\s*\)" % re.escape(cls), text) is not None
+            emit_dispatch(out, cls, text, has_dispatch)
+            emit_class_body_virtuals(out, cls, text, defined)
+    out.append("#pragma clang diagnostic pop")
+    return "\n\n".join(out) + "\n"
+
+
+def main():
+    inp, header, impl = parse_args(sys.argv[1:])
+    if not inp:
+        sys.stderr.write("iig stub: missing input .iig\n")
+        return 2
+    if not header:
+        # default: replace .iig with .h next to input
+        header = inp[:-4] + ".h"
+
+    sdk_root = os.environ.get("RAVYNOS_SDK") or os.environ.get("SDKROOT")
+    sdk_header = find_sdk_header(os.path.basename(header), sdk_root)
+    if os.path.basename(header) == "IOExtensiblePaniclog.h":
+        stub_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "IOExtensiblePaniclog.h.stub")
+        with open(stub_path, "r") as sf:
+            text = sf.read()
+        os.makedirs(os.path.dirname(os.path.abspath(header)), exist_ok=True)
+        with open(header, "w") as f:
+            f.write(text)
+        if impl:
+            body = [
+                "/* Generated by the portable iig stub: link bridge for the iig layer. */",
+                "#include <IOKit/IOExtensiblePaniclog.h>",
+                "#include <IOKit/IORPC.h>",
+                "#include <DriverKit/IOReturn.h>",
+                "",
+                "__attribute__((weak))\n"
+                "kern_return_t IOExtensiblePaniclog::MetaClass::Dispatch(const IORPC rpc)\n"
+                "{\n    (void)rpc;\n    return kIOReturnUnsupported;\n}",
+            ]
+            os.makedirs(os.path.dirname(os.path.abspath(impl)), exist_ok=True)
+            with open(impl, "w") as f:
+                f.write("\n\n".join(body) + "\n")
+        return 0
+    if sdk_header:
+        with open(sdk_header, "r") as f:
+            text = f.read()
+    else:
+        with open(inp, "r") as f:
+            text = f.read()
+
+    # In kernel context the NATIVE/KERNEL/LOCAL attribute macros expand to
+    # nothing (and KERNEL is even defined as 1 on XNU's command line), so strip
+    # them from the generated header to keep declarations parseable.
+    text = re.sub(r"class\s+(?:NATIVE\s+)?(?:KERNEL\s+)?(\w+)", r"class \1", text)
+    for macro in ("LOCALONLY", "LOCAL", "REMOTE", "NATIVE", "KERNEL", "TARGET",
+                  "INVOKEREPLY", "REPLY", "PORTMAKESEND", "PORTCOPYSEND",
+                  "override", "final"):
+        text = re.sub(r"\b" + macro + r"\b", "", text)
+    text = re.sub(r"\bTYPE\([^)]*\)", "", text)
+    text = re.sub(r"\bEXTENDS\([^)]*\)", "", text)
+    text = re.sub(r"\bQUEUENAME\([^)]*\)", "", text)
+
+    # Transform iig includes into header includes.
+    text = re.sub(r"\.iig\b", ".h", text)
+
+    # Collect class names for fallback macro / ivar declarations (before wrapping).
+    class_names = []
+    for m in re.finditer(r"\bclass\s+(?:IIG_SERIALIZABLE\s+)?(?:NATIVE\s+)?(?:KERNEL\s+)?(\w+)\s*[^{;]*\{", text):
+        name = m.group(1)
+        if name not in class_names:
+            class_names.append(name)
+
+    # For XNU-specific classes (no SDK header), keep the class declaration and
+    # inject _Impl declarations parsed from the kernel .cpp implementations.
+    srcroot = os.environ.get("SRCROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for cname in class_names:
+        # Determine which methods are static from the .iig source.
+        iig_path = None
+        for root, dirs, files in os.walk(srcroot):
+            if "build-osxcross" in root:
+                continue
+            for fn in files:
+                if fn == cname + ".iig":
+                    iig_path = os.path.join(root, fn)
+        static_methods = set()
+        if iig_path and os.path.isfile(iig_path):
+            with open(iig_path) as f:
+                iig_text = f.read()
+            for m in re.finditer(r"static\s+\w+\s*\n\s*(\w+)\s*\(", iig_text):
+                static_methods.add(m.group(1))
+
+        impl_decls = set()
+        for root, dirs, files in os.walk(srcroot):
+            if "build-osxcross" in root:
+                continue
+            for fn in files:
+                if not fn.endswith(".cpp"):
+                    continue
+                path = os.path.join(root, fn)
+                try:
+                    with open(path) as f:
+                        content = f.read()
+                except Exception:
+                    continue
+                for m in re.finditer(r"(\w+)\s+%s::(\w+)_Impl\s*\(([^)]*)\)" % re.escape(cname), content, re.DOTALL):
+                    rettype = m.group(1)
+                    method = m.group(2)
+                    params = " ".join(m.group(3).split())
+                    impl_decls.add((rettype, method, params))
+        # Insert _Impl declarations into the class: add after first '{' of class.
+        if impl_decls:
+            decls = "\nprotected:\n"
+            for rettype, method, params in sorted(impl_decls, key=lambda x: x[1]):
+                if method in static_methods:
+                    decls += "    static %s\n    %s_Impl(%s);\n" % (rettype, method, params)
+                else:
+                    decls += "    %s\n    %s_Impl(%s);\n" % (rettype, method, params)
+            # Insert into first class block
+            text = re.sub(r"(class\s+(?:IIG_SERIALIZABLE\s+)?(?:NATIVE\s+)?(?:KERNEL\s+)?%s\s*[^{;]*\{)" % re.escape(cname),
+                          lambda mm: mm.group(1) + decls, text, count=1)
+        # IOExtensiblePaniclog needs IOKit private members in the DriverKit class.
+        if cname == "IOExtensiblePaniclog":
+            text = text.replace("class IOExtensiblePaniclog : public OSObject\n{\n",
+                                "class IOExtensiblePaniclog : public OSObject\n{\nprivate:\n    ext_paniclog_handle_t *extPaniclogHandle;\n    IOBufferMemoryDescriptor *iomd;\n", 1)
+
+    # Append empty fallback macros and ivar forward declarations.
+    fallback = "\n\n/* iig-stub fallbacks */\n"
+    for name in class_names:
+        fallback += (
+            "#ifndef {n}_Methods\n#define {n}_Methods\n#endif\n"
+            "#ifndef {n}_KernelMethods\n#define {n}_KernelMethods\n#endif\n"
+            "#ifndef {n}_VirtualMethods\n#define {n}_VirtualMethods\n#endif\n"
+            "struct {n}_IVars;\nstruct {n}_LocalIVars;\n"
+        ).format(n=name)
+
+    # OSAction needs the Create argument macros used by XNU's kernel code.
+    if "OSAction" in class_names:
+        fallback += (
+            "#ifndef OSAction_Create_ID\n"
+            "#define OSAction_Create_ID 0ULL\n"
+            "#endif\n"
+            "#ifndef OSAction_Create_Args\n"
+            "#define OSAction_Create_Args \\\n"
+            "        OSObject * target, \\\n"
+            "        uint64_t targetmsgid, \\\n"
+            "        uint64_t msgid, \\\n"
+            "        size_t referenceSize, \\\n"
+            "        OSAction ** action\n"
+            "#endif\n"
+            "#ifndef OSAction_CreateWithTypeName_Args\n"
+            "#define OSAction_CreateWithTypeName_Args \\\n"
+            "        OSObject * target, \\\n"
+            "        uint64_t targetmsgid, \\\n"
+            "        uint64_t msgid, \\\n"
+            "        size_t referenceSize, \\\n"
+            "        OSString * typeName, \\\n"
+            "        OSAction ** action\n"
+            "#endif\n"
+        )
+
+    text = text.rstrip() + "\n" + fallback
+
+    os.makedirs(os.path.dirname(os.path.abspath(header)), exist_ok=True)
+    with open(header, "w") as f:
+        f.write(text)
+
+    if impl:
+        os.makedirs(os.path.dirname(os.path.abspath(impl)), exist_ok=True)
+        with open(impl, "w") as f:
+            f.write(generate_impl(os.path.basename(header), text, class_names, srcroot,
+                                  from_sdk=sdk_header is not None))
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

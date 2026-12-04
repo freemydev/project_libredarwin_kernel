@@ -137,3 +137,6 @@ libkern/libclosure/runtime.cpp      optional config_blocks
 libkern/libclosure/libclosuredata.c optional config_blocks
 
 libkern/compression/compression.c	standard
+
+# portable build adapter link shims (see libkern/portable/shims.c)
+libkern/portable/shims.c		standard

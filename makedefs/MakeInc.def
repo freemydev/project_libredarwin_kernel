@@ -203,7 +203,7 @@ WARNFLAGS_STD := $(WARNFLAGS_STD) \
 	-Wno-unknown-warning-option \
 	-Wno-reserved-identifier \
 	-Wno-unsafe-buffer-usage \
-	-Wno-unused-but-set-variable \
+	-Wno-unused-but-set-variable -Wno-implicit-fallthrough -Wno-pointer-to-int-cast -Wno-implicit-int-float-conversion -Wno-vla -Wno-documentation -Wno-gnu-folding-constant \
 	-Wno-anon-enum-enum-conversion \
 	-Wno-error=enum-enum-conversion \
 	-Wno-error=c99-designator \
@@ -1174,8 +1174,7 @@ MIGFLAGS	= $(DEFINES) $(INCFLAGS) -novouchers $($(addsuffix $(CURRENT_ARCH_CONFI
 #
 MIGKSFLAGS = \
 	-DMACH_KERNEL_PRIVATE \
-	-DKERNEL_SERVER=1 \
-	-mach_msg2
+	-DKERNEL_SERVER=1
 
 #
 # Default MIG KernelUser flags

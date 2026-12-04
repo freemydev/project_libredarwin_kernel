@@ -231,7 +231,7 @@ bootseed_init(void)
 		derived_seed_param sp = seed_params[i];
 		result = cchkdf_expand(di, di->output_size, prk, sp.info_size, sp.info, sp.dst_size, sp.dst);
 		if (result != CCERR_OK) {
-			panic("Early boot random cchkdf_expand %s failed with err %d", sp.info, result);
+			panic("Early boot random cchkdf_expand %s failed with err %d", (const char *)sp.info, result);
 		}
 	}
 

@@ -994,6 +994,11 @@ resolve_toolchain() {
     fi
     MISSING_REQUIRED=$(printf '%s' "$MISSING_REQUIRED" | sed 's/^ *//')
     MISSING_OPTIONAL=$(printf '%s' "$MISSING_OPTIONAL" | sed 's/^ *//')
+    # Prefer the repository's iig stub on non-Darwin hosts so the DriverKit
+    # headers can be generated without Apple's iig.
+    if [ -x "$SRCROOT_DEFAULT/tools/portable/iig" ]; then
+        RESOLVED_IIG="$SRCROOT_DEFAULT/tools/portable/iig"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1118,6 +1123,19 @@ build_make_plan() {
     add_arg MEMORY_SIZE "$MEMORY_SIZE"
     add_arg SYSCTL_HW_LOGICALCPU "$CPU_COUNT"
     add_arg SYSCTL_HW_PHYSICALCPU "$CPU_COUNT"
+
+    # Darwin-only debug artifact.  XNU links the kernel on every host, but on a
+    # non-Darwin host the dSYM bundle would be produced by the osxcross copy of
+    # dsymutil, which cannot read the linked image, so the portable build records
+    # an empty bundle there.  This only affects debug symbols, never the kernel
+    # itself.  CTF conversion (ctfconvert/ctfmerge/ctfinsert) likewise depends
+    # on Apple's LLVM runtimes rather than the toolchain, so a non-Darwin host
+    # records no CTF either; the resulting kernel is otherwise identical (see
+    # config/MASTER in MakeInc.def).  On Darwin both keep their defaults.
+    if [ "$host_os" != Darwin ]; then
+        add_arg BUILD_DSYM 0
+        add_arg DO_CTFMERGE 0
+    fi
 
     for kv in ${MAKE_EXTRA[@]+"${MAKE_EXTRA[@]}"}; do
         add_arg "${kv%%=*}" "${kv#*=}"
